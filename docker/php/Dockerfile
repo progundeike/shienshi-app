@@ -1,7 +1,7 @@
 # =========================================
 # Base (PHP共通)
 # =========================================
-FROM php:8.3-fpm AS base
+FROM php:8.3.38-fpm AS base
 
 # Composer を取り込み
 COPY --from=composer:2.10 /usr/bin/composer /usr/bin/composer
