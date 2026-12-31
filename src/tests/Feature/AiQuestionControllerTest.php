@@ -3,10 +3,10 @@
 namespace Tests\Feature;
 
 use App\Exceptions\AiResponseException;
-use App\Models\UserAiDialogue;
 use App\Services\AiClientService;
 use App\Services\AiExecutionLockService;
 use Illuminate\Support\Facades\RateLimiter;
+use Mockery;
 use Mockery\Expectation;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -47,15 +47,20 @@ class AiQuestionControllerTest extends FeatureTestCase
     #[Test]
     public function ユーザーがaiチャットの対話履歴を削除できる(): void
     {
-        // ターゲットを取得
-        $target = UserAiDialogue::where('user_id', $this->normalUser->id)
-            ->where('exam_code', $this->testExamCode)
-            ->where('question_code', '1_1_0')
-            ->first();
+        $this->createUnrelatedDialogues();
+        $url = "/api/dialogues/{$this->testExamCode}/1_1_0";
 
-        $response = $this->actingAs($this->normalUser)->delete("/api/dialogues/{$this->testExamCode}/1_1_0");
-        $response->assertStatus(204);
-        $this->assertDatabaseMissing('user_ai_dialogues', ['id' => $target->id]);
+        $this->actingAs($this->normalUser)->deleteJson($url)->assertNoContent();
+        $this->assertDatabaseMissing('user_ai_dialogues', [
+            'user_id' => $this->normalUser->id,
+            'exam_code' => $this->testExamCode,
+            'question_code' => '1_1_0',
+        ]);
+        $this->deleteJson($url)->assertNoContent();
+
+        $this->assertDatabaseCount('user_ai_dialogues', 2);
+        $this->assertDatabaseHas('user_ai_dialogues', ['user_question' => '他人の質問']);
+        $this->assertDatabaseHas('user_ai_dialogues', ['user_question' => '別の設問への質問']);
     }
 
     #[Test]
@@ -245,5 +250,51 @@ class AiQuestionControllerTest extends FeatureTestCase
         $this->actingAs($this->normalUser)->postJson('/api/chat', $this->chatPayload())
             ->assertTooManyRequests();
         $this->assertDatabaseCount('user_ai_dialogues', 2);
+    }
+
+    private function createUnrelatedDialogues(): void
+    {
+        $this->adminUser->userAiDialogues()->create([
+            'exam_code' => $this->testExamCode,
+            'question_code' => '1_1_0',
+            'user_question' => '他人の質問',
+            'ai_answer' => '他人への回答',
+        ]);
+        $this->normalUser->userAiDialogues()->create([
+            'exam_code' => $this->testExamCode,
+            'question_code' => '1_2_1',
+            'user_question' => '別の設問への質問',
+            'ai_answer' => '別の設問への回答',
+        ]);
+    }
+
+    #[Test]
+    public function 本人の対象設問の対話だけを時系列で表示してaiに送る(): void
+    {
+        $this->createUnrelatedDialogues();
+        $this->adminUser->userAnswers()->create([
+            'exam_code' => $this->testExamCode,
+            'question_code' => '1_1_0',
+            'user_text' => '他人の答案',
+        ]);
+        $history = [
+            ['role' => 'user', 'content' => 'これはユーザーが投稿したAIへの質問のサンプル1です。'],
+            ['role' => 'assistant', 'content' => 'これはAIからのダミーの回答1です。'],
+            ['role' => 'user', 'content' => 'これはユーザーが投稿したAIへの質問のサンプル2です。'],
+            ['role' => 'assistant', 'content' => 'これはAIからのダミーの回答2です。'],
+        ];
+        $this->actingAs($this->normalUser)->getJson("/api/dialogues/{$this->testExamCode}/1_1_0")
+            ->assertOk()->assertExactJson($history);
+
+        $payload = ['message' => str_repeat('あ', 1000)] + $this->chatPayload();
+        $this->mock(AiClientService::class)->expects('generateText')
+            ->with(Mockery::capture($prompt))->andReturn('回答');
+
+        $this->postJson('/api/chat', $payload)->assertOk();
+
+        $this->assertStringContainsString('ユーザー解答1', $prompt[1]['content']);
+        $this->assertStringNotContainsString('他人の答案', $prompt[1]['content']);
+        $history[] = ['role' => 'user', 'content' => $payload['message']];
+        $this->assertSame($history, array_slice($prompt, 2));
     }
 }
