@@ -21,7 +21,7 @@ export const useExam = () => {
     ): Promise<FetchedQuestion[] | null> => {
         const examCode = `${year}_${season}_${section}`;
         return await axiosInstance
-            .get(`/api/questions/${examCode}`, { timeout: 10_000 })
+            .get(`/api/questions/${examCode}`)
             .then((response) => {
                 return response.data;
             })
@@ -89,7 +89,6 @@ export const useExam = () => {
         try {
             const response = await axiosInstance.get(
                 `/api/exam/${year}_${season}_${section}/review`,
-                { timeout: 10_000 },
             );
 
             return response.data;

@@ -12,7 +12,7 @@ declare module "axios" {
 
 async function refreshToken() {
     try {
-        await axios.get("/sanctum/csrf-cookie", { timeout: 10_000 });
+        await axios.get("/sanctum/csrf-cookie");
         return;
     } catch (error) {
         throw error;

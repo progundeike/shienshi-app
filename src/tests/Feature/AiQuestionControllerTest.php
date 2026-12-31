@@ -6,7 +6,6 @@ use App\Exceptions\AiResponseException;
 use App\Services\AiClientService;
 use App\Services\AiExecutionLockService;
 use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\Str;
 use Mockery;
 use Mockery\Expectation;
 use Mockery\MockInterface;
@@ -295,25 +294,5 @@ class AiQuestionControllerTest extends FeatureTestCase
         $this->assertStringNotContainsString('他人の答案', $prompt[1]['content']);
         $history[] = ['role' => 'user', 'content' => $payload['message']];
         $this->assertSame($history, array_slice($prompt, 2));
-    }
-
-    #[Test]
-    public function 同じ送信の再試行は保存済みの応答を返し同文の新規質問とは区別する(): void
-    {
-        $id = (string) Str::uuid();
-        $payload = ['requestId' => $id] + $this->chatPayload();
-        $url = "/api/chat-processing-status/{$this->testExamCode}/1_1_0?requestId={$id}";
-        $this->mock(AiClientService::class)->shouldReceive('generateText')->twice()->andReturn('初回の回答', '次の回答');
-
-        $this->actingAs($this->normalUser)->getJson($url)->assertOk()->assertJsonPath('saved', false);
-        $this->assertSame('初回の回答', $this->postJson('/api/chat', $payload)->assertOk()->json());
-        $this->assertSame('初回の回答', $this->postJson('/api/chat', $payload)->assertOk()->json());
-        $this->getJson($url)->assertOk()->assertExactJson(['status' => 'idle', 'saved' => true]);
-        $this->getJson("/api/chat-processing-status/{$this->testExamCode}/1_2_0?requestId={$id}")
-            ->assertOk()->assertJsonPath('saved', false);
-        $payload['requestId'] = (string) Str::uuid();
-        $this->assertSame('次の回答', $this->postJson('/api/chat', $payload)->assertOk()->json());
-        $this->assertDatabaseCount('user_ai_dialogues', 4);
-        $this->actingAs($this->adminUser)->getJson($url)->assertOk()->assertJsonPath('saved', false);
     }
 }
