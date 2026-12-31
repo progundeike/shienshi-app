@@ -1,6 +1,6 @@
 import { VStack, Button, Box, Text, Divider } from "@chakra-ui/react";
 import { FC, memo, useEffect, Fragment, useMemo } from "react";
-import { SubmitHandler, useForm, useWatch } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { useAtomValue } from "jotai";
 
 import { userAtom } from "../../states/userAtom";
@@ -23,74 +23,44 @@ export type Correction = {
 };
 
 type Props = {
-    year: number;
-    season: string;
-    section: number;
     questions: FetchedQuestion[];
+    draft?: Answer[];
+    onEdit: (answers: Answer[]) => void;
     onSubmitAnswer: (answers: Answer[]) => Promise<void>;
-    isCorrecting: boolean;
+    checking: boolean;
+    disabled: boolean;
 };
 
 export const QuestionAndAnswerInput: FC<Props> = memo((props) => {
-    const { year, season, section, questions, onSubmitAnswer, isCorrecting } =
+    const { questions, draft, onEdit, onSubmitAnswer, checking, disabled } =
         props;
     const user = useAtomValue(userAtom);
-    const STORAGE_KEY = `formData-${year}-${season}-${section}`;
-
     const initialAnswers = useMemo(
         () =>
-            questions.map((q) => ({
-                questionCode: `${q.questionNumber}_${q.subQuestionNumber}_${q.smallQuestionNumber}`,
-                content: q.type === "checkbox" ? [] : "",
-            })),
-        [questions],
+            questions.map((q) => {
+                const questionCode = `${q.questionNumber}_${q.subQuestionNumber}_${q.smallQuestionNumber}`;
+                const saved = draft?.find(
+                    (answer) => answer.questionCode === questionCode,
+                );
+                return {
+                    questionCode,
+                    content:
+                        saved?.content ?? (q.type === "checkbox" ? [] : ""),
+                };
+            }),
+        [questions, draft],
     );
 
-    const defaultAnswers = useMemo(() => {
-        const storedData = sessionStorage.getItem(STORAGE_KEY);
-
-        if (!storedData) {
-            return initialAnswers;
-        }
-
-        try {
-            return JSON.parse(storedData) as Answer[];
-        } catch {
-            sessionStorage.removeItem(STORAGE_KEY);
-            return initialAnswers;
-        }
-    }, [STORAGE_KEY, initialAnswers]);
-
-    const {
-        handleSubmit,
-        control,
-        formState: { errors },
-        reset,
-    } = useForm<{ answers: Answer[] }>({
-        defaultValues: {
-            answers: defaultAnswers,
-        },
-    });
-
-    const onSubmit: SubmitHandler<{ answers: Answer[] }> = async (data) => {
-        await onSubmitAnswer(data.answers);
-
-        // 提出後にフォームをリセット
-        sessionStorage.removeItem(STORAGE_KEY);
-        reset({ answers: initialAnswers });
-    };
-
-    // 入力が変更されたらsessionStorageに保存
-    const answersWatch = useWatch({
-        control,
-        name: "answers",
+    const { handleSubmit, control, watch, getValues } = useForm<{
+        answers: Answer[];
+    }>({
+        defaultValues: { answers: initialAnswers },
     });
 
     useEffect(() => {
-        if (answersWatch) {
-            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(answersWatch));
-        }
-    }, [answersWatch, STORAGE_KEY]);
+        const subscription = watch(() => onEdit(getValues("answers")));
+        return () => subscription.unsubscribe();
+    }, [watch, getValues, onEdit]);
 
     return (
         <>
@@ -102,7 +72,10 @@ export const QuestionAndAnswerInput: FC<Props> = memo((props) => {
                 </Box>
             )}
 
-            <form onSubmit={handleSubmit(onSubmit)} autoComplete="off">
+            <form
+                onSubmit={handleSubmit((data) => onSubmitAnswer(data.answers))}
+                autoComplete="off"
+            >
                 <VStack align="stretch">
                     {/* 設問をループ */}
                     {questions &&
@@ -167,8 +140,8 @@ export const QuestionAndAnswerInput: FC<Props> = memo((props) => {
                                 backgroundColor="green.200"
                                 borderRadius="full"
                                 w="80%"
-                                isLoading={isCorrecting}
-                                isDisabled={isCorrecting}
+                                isLoading={checking}
+                                isDisabled={disabled}
                             >
                                 答え合わせ
                             </Button>

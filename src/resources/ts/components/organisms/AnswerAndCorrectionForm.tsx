@@ -1,17 +1,16 @@
-import { FC, memo, useCallback, useEffect, useState } from "react";
+import { FC, memo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { Box } from "@chakra-ui/react";
+import { Box, Button } from "@chakra-ui/react";
 
 import { useExam } from "../../hooks/useExam";
 import { userAtom } from "../../states/userAtom";
 import { useAnswer } from "../../hooks/useAnswer";
 import { LoadingPage } from "../pages/LoadingPage";
-import { Correction, QuestionAndAnswerInput } from "./QuestionAndAnswerInput";
+import { QuestionAndAnswerInput } from "./QuestionAndAnswerInput";
 import { DisplayCorrections } from "./DisplayCorrections";
 import { CorrectionLoadingSpinner } from "../molecules/CorrectionLoadingSpinner";
 import { FetchedQuestion } from "../../types/exam";
-import { Answer } from "../../types/form";
 
 type Props = {
     year: number;
@@ -23,33 +22,19 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
     const { year, season, section } = props;
     const user = useAtomValue(userAtom);
     const { fetchQuestions, fetchPurposeAndReviewComment } = useExam();
-    const [isCorrecting, setIsCorrecting] = useState(false);
-    const { submitAnswer, checkAnswerProcessingStatus, fetchCorrection } =
-        useAnswer();
+    const submission = useAnswer(year, season, section);
 
     const {
         data: questions,
         isLoading: questionsLoading,
         isError: questionError,
+        refetch: reloadQuestions,
     } = useQuery<FetchedQuestion[] | null, Error>({
         queryKey: ["questions", year, season, section],
         queryFn: async () => {
             const data = await fetchQuestions(year, season, section);
             return data;
         },
-    });
-
-    const {
-        data: corrections,
-        isLoading: correctionsLoading,
-        refetch: refetchCorrections,
-    } = useQuery<Correction[] | null, Error>({
-        queryKey: ["corrections", year, season, section],
-        queryFn: async () => {
-            const data = await fetchCorrection(year, season, section);
-            return data;
-        },
-        enabled: Boolean(user),
     });
 
     const {
@@ -69,89 +54,27 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
         enabled: Boolean(user),
     });
 
-    const checkProcessingStatus = useCallback(async (): Promise<boolean> => {
-        const status = await checkAnswerProcessingStatus(year, season, section);
-
-        return status === "processing";
-    }, [checkAnswerProcessingStatus, year, season, section]);
-
-    const handleSubmitAnswer = useCallback(
-        async (answers: Answer[]) => {
-            if (!user) return;
-
-            setIsCorrecting(true);
-
-            try {
-                await submitAnswer(answers, year, season, section);
-                await refetchCorrections();
-            } catch (error) {
-                console.error(error);
-                throw error;
-            } finally {
-                setIsCorrecting(false);
-            }
-        },
-        [user, submitAnswer, year, season, section, refetchCorrections],
-    );
-
-    useEffect(() => {
-        if (!user) {
-            return;
-        }
-
-        let intervalId: number | null = null;
-        let cancelled = false;
-
-        const startPolling = async () => {
-            const isProcessing = await checkProcessingStatus();
-
-            if (cancelled || !isProcessing) {
-                return;
-            }
-
-            setIsCorrecting(true);
-
-            intervalId = window.setInterval(async () => {
-                const stillProcessing = await checkProcessingStatus();
-
-                if (!stillProcessing && intervalId) {
-                    window.clearInterval(intervalId);
-                    intervalId = null;
-                    setIsCorrecting(false);
-                    refetchCorrections();
-                }
-            }, 5000);
-        };
-
-        void startPolling();
-
-        return () => {
-            cancelled = true;
-            if (intervalId) {
-                clearInterval(intervalId);
-            }
-        };
-    }, [
-        year,
-        season,
-        section,
-        user,
-        refetchCorrections,
-        checkProcessingStatus,
-    ]);
-
     // ローディング/エラー表示
-    if (questionsLoading || correctionsLoading) {
+    if (
+        questionsLoading ||
+        (user && submission.phase === "checking" && !submission.draft)
+    ) {
         return <LoadingPage />;
     }
 
     if (questionError || !questions) {
-        return <Box>設問を取得できませんでした</Box>;
+        return (
+            <Box role="alert">
+                設問を取得できませんでした。
+                <Button size="sm" onClick={() => void reloadQuestions()}>
+                    再取得
+                </Button>
+            </Box>
+        );
     }
 
     // 添削中に表示するコンポーネント
-    if (isCorrecting) {
-        // if (true) {
+    if (submission.busy) {
         return (
             <CorrectionLoadingSpinner
                 purpose={purposeAndReviewComment?.purpose ?? null}
@@ -164,30 +87,40 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
     }
 
     // 添削後に表示するコンポーネント
-    if (user && corrections) {
+    if (user && submission.results.length && submission.phase === "ready") {
         return (
             <DisplayCorrections
                 year={year}
                 season={season}
                 section={section}
                 questions={questions}
-                corrections={corrections}
-                refetchCollections={refetchCorrections}
+                corrections={submission.results}
+                refetchCollections={submission.refresh}
                 purpose={purposeAndReviewComment?.purpose ?? null}
                 reviewComment={purposeAndReviewComment?.reviewComment ?? null}
             />
         );
     }
 
-    // 添削前に表示するコンポーネント
     return (
-        <QuestionAndAnswerInput
-            year={year}
-            season={season}
-            section={section}
-            questions={questions}
-            onSubmitAnswer={handleSubmitAnswer}
-            isCorrecting={isCorrecting}
-        />
+        <>
+            {user && submission.phase === "unknown" && (
+                <Box role="alert" mb={3}>
+                    送信状況を確認できません。
+                    <Button onClick={submission.refresh} size="sm">
+                        再確認
+                    </Button>
+                </Box>
+            )}
+            <QuestionAndAnswerInput
+                key={submission.key}
+                questions={questions}
+                draft={submission.draft?.input}
+                onEdit={submission.edit}
+                onSubmitAnswer={submission.submit}
+                checking={submission.phase === "checking"}
+                disabled={submission.phase !== "ready"}
+            />
+        </>
     );
 });
