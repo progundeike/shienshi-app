@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Exceptions\AiResponseException;
+use App\Models\ExamSentence;
 use App\Models\ModelAnswer;
 use App\Services\AiClientService;
 use App\Services\AiExecutionLockService;
@@ -354,5 +355,44 @@ class AnswerControllerTest extends FeatureTestCase
         $this->actingAs($this->normalUser)->postJson('/api/answer', $this->answerPayload())
             ->assertTooManyRequests();
         $this->assertDatabaseCount('submitted_exams', 0);
+    }
+
+    #[Test]
+    public function 他人の答案しかない場合は添削結果を空配列で返す(): void
+    {
+        $this->actingAs($this->adminUser)->getJson("/api/corrections/{$this->testExamCode}")
+            ->assertOk()->assertExactJson([]);
+    }
+
+    #[Test]
+    public function 解き直しでは本人の指定した試験の答案と対話だけを削除する(): void
+    {
+        $question = ['exam_code' => $this->testExamCode, 'question_code' => '1_1_0'];
+        $otherExam = ['exam_code' => '2099_aki_1', 'question_code' => '1_1_0'];
+        $exam = ExamSentence::factory()->create(['exam_code' => $otherExam['exam_code']]);
+        $exam->questions()->create(['question_code' => '1_1_0', 'type' => 'textarea', 'text' => '別試験']);
+
+        foreach ([[$this->adminUser, $question], [$this->normalUser, $otherExam]] as [$user, $target]) {
+            $user->userAnswers()->create($target + ['user_text' => '残す答案']);
+            $user->userAiDialogues()->create($target + ['user_question' => '残す質問', 'ai_answer' => '回答']);
+        }
+
+        $this->actingAs($this->normalUser)->deleteJson('/api/answer/2099-haru-1')->assertOk();
+
+        $deleted = ['user_id' => $this->normalUser->id, 'exam_code' => $this->testExamCode];
+        foreach (['user_answers', 'user_ai_dialogues'] as $table) {
+            $this->assertDatabaseMissing($table, $deleted);
+            $this->assertDatabaseHas($table, $question + ['user_id' => $this->adminUser->id]);
+            $this->assertDatabaseHas($table, $otherExam + ['user_id' => $this->normalUser->id]);
+        }
+    }
+
+    #[Test]
+    public function 本人の答案がない場合は404を返し他人の答案と対話を残す(): void
+    {
+        $this->actingAs($this->adminUser)->deleteJson('/api/answer/2099-haru-1')->assertNotFound();
+
+        $this->assertDatabaseCount('user_answers', 3);
+        $this->assertDatabaseCount('user_ai_dialogues', 2);
     }
 }
