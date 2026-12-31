@@ -51,6 +51,33 @@ class AnswerBuildServiceTest extends TestCase
     }
 
     #[Test]
+    public function 選択肢は解答群に一度ずつ出力し記述式のラベルを残す(): void
+    {
+        $radio = [
+            'type' => 'radio',
+            'options' => [['value' => 'ア', 'label' => '許可'], ['value' => 'イ', 'label' => '拒否']],
+        ] + $this->question('1_1_0', 1, '正しいものを選べ');
+        $input = [
+            'options' => [['label' => '空欄A']],
+        ] + $this->question('1_2_0', 2, '理由を答えよ');
+
+        $prompt = (new AnswerBuildService)->buildQuestionPrompt(
+            ['sentence' => '本文', 'purpose' => null, 'review_comment' => null],
+            [$radio, $input],
+            [
+                ['questionCode' => '1_2_0', 'text' => '理由の例'],
+                ['questionCode' => '1_1_0', 'text' => 'ア'],
+            ],
+        );
+
+        $this->assertSame(1, substr_count($prompt, '許可'));
+        $this->assertSame(1, substr_count($prompt, '拒否'));
+        $this->assertStringContainsString('正しいものを選べ[解答群:(ア) 許可, (イ) 拒否', $prompt);
+        $this->assertStringContainsString('][模範解答:ア]', $prompt);
+        $this->assertStringContainsString('理由を答えよ空欄A[模範解答:理由の例]', $prompt);
+    }
+
+    #[Test]
     public function ラジオボタンの各記号と選択肢を設問に追加する(): void
     {
         $text = (new AnswerBuildService)->convertQuestionToString([
