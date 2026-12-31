@@ -11,6 +11,7 @@ use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Mockery\Expectation;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -394,5 +395,39 @@ class AnswerControllerTest extends FeatureTestCase
 
         $this->assertDatabaseCount('user_answers', 3);
         $this->assertDatabaseCount('user_ai_dialogues', 2);
+    }
+
+    #[Test]
+    public function 応答が途切れて同じ答案を再送しても再添削せず本人だけが保存を確認できる(): void
+    {
+        $id = (string) Str::uuid();
+        $payload = ['requestId' => $id] + $this->answerPayload();
+        $url = "/api/answer-processing-status/{$this->testExamCode}?requestId={$id}";
+        $this->mockEvaluations([
+            ['questionCode' => '1_1_0', 'rating' => '◯', 'comment' => '正解'],
+        ]);
+
+        $this->actingAs($this->normalUser)->getJson($url)->assertOk()->assertJsonPath('saved', false);
+        $this->postJson('/api/answer', $payload)->assertCreated();
+        $this->postJson('/api/answer', $payload)->assertCreated();
+        $this->getJson($url)->assertOk()->assertExactJson(['status' => 'idle', 'saved' => true]);
+        $this->getJson("/api/corrections/{$this->testExamCode}")->assertJsonFragment(['aiText' => '正解']);
+        $this->actingAs($this->adminUser)->getJson($url)->assertOk()->assertJsonPath('saved', false);
+    }
+
+    #[Test]
+    public function 再試行を含む待ち時間を超えても処理ロックが維持される(): void
+    {
+        $locks = new AiExecutionLockService('array');
+        $timeout = (int) config('openai.request_timeout');
+        $this->assertGreaterThan(0, $timeout);
+        $this->assertLessThanOrEqual(40, $timeout);
+
+        $locks->run('answer-timeout', function () use ($locks, $timeout): void {
+            $this->travel($timeout * 2 + 1)->seconds();
+            $this->assertTrue($locks->isProcessing('answer-timeout'));
+            $this->travelBack();
+        });
+        $this->assertFalse($locks->isProcessing('answer-timeout'));
     }
 }

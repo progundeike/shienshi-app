@@ -13,6 +13,7 @@ use App\Services\ExamDataService;
 use App\Services\PromptService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -43,6 +44,7 @@ class AiQuestionController extends Controller
 
         try {
             $validated = $request->validated();
+            $requestId = $validated['requestId'] ?? null;
             // 試験回とどの設問への質問かを取得
             $examCode = $validated['examCode'];
             $questionCode = $validated['questionCode'];
@@ -52,11 +54,19 @@ class AiQuestionController extends Controller
             $processingKey = $this->aiExecutionLockService->keyForAiQuestion($userId, $examCode, $questionCode);
 
             return $this->aiExecutionLockService->run($processingKey, function () use (
+                $requestId,
                 $examCode,
                 $questionCode,
                 $userMessage,
                 $userId
             ) {
+                if ($requestId !== null) {
+                    $saved = $this->savedDialogue($userId, $examCode, $questionCode, $requestId);
+                    if ($saved !== null) {
+                        return response()->json($saved->ai_answer);
+                    }
+                }
+
                 // 問題文を取得
                 $examSentence = $this->examDataService->fetchExamSentences($examCode);
                 $examQuestions = $this->examDataService->fetchExamQuestionsForAi($examCode, $questionCode);
@@ -113,6 +123,7 @@ class AiQuestionController extends Controller
                 ]);
 
                 $dialogue->user_id = $userId;
+                $dialogue->request_id = $requestId;
                 $dialogue->save();
 
                 // AIの回答を返す
@@ -141,14 +152,29 @@ class AiQuestionController extends Controller
         }
     }
 
-    public function fetchChatProcessingStatus(string $examCode, string $questionCode)
+    private function savedDialogue(int $userId, string $examCode, string $questionCode, string $requestId): ?UserAiDialogue
+    {
+        return UserAiDialogue::where('user_id', $userId)
+            ->where('exam_code', $examCode)
+            ->where('question_code', $questionCode)
+            ->where('request_id', $requestId)
+            ->first();
+    }
+
+    public function fetchChatProcessingStatus(Request $request, string $examCode, string $questionCode)
     {
         $userId = $this->currentUserId();
 
         $processingKey = $this->aiExecutionLockService->keyForAiQuestion($userId, $examCode, $questionCode);
         $isProcessing = $this->aiExecutionLockService->isProcessing($processingKey);
 
-        return response()->json(['status' => $isProcessing ? 'processing' : 'idle'], 200);
+        $status = ['status' => $isProcessing ? 'processing' : 'idle'];
+        $requestId = $request->validate(['requestId' => 'sometimes|uuid'])['requestId'] ?? null;
+        if (! $isProcessing && $requestId !== null) {
+            $status['saved'] = $this->savedDialogue($userId, $examCode, $questionCode, $requestId) !== null;
+        }
+
+        return response()->json($status)->header('Cache-Control', 'no-store');
     }
 
     public function getDialogues(string $examCode, string $questionCode)

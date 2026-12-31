@@ -12,7 +12,8 @@ class AiClientService
 {
     private const USD_TO_JPY = 156.0;
 
-    private const MAX_RETRIES = 3;
+    // 40秒 × 2回 + 再試行待ち1秒。送信側100秒、処理ロック120秒に収める。
+    private const MAX_ATTEMPTS = 2;
 
     private const RETRY_SLEEP_SECONDS = 1;
 
@@ -42,7 +43,7 @@ class AiClientService
         $lastStatus = 'unknown';
         $lastException = null;
 
-        for ($attempt = 1; $attempt <= self::MAX_RETRIES; $attempt++) {
+        for ($attempt = 1; $attempt <= self::MAX_ATTEMPTS; $attempt++) {
             $lastException = null;
 
             try {
@@ -73,7 +74,7 @@ class AiClientService
                 ]);
             }
 
-            if ($attempt < self::MAX_RETRIES) {
+            if ($attempt < self::MAX_ATTEMPTS) {
                 sleep(self::RETRY_SLEEP_SECONDS); // 指定された秒数待ってリトライ
             }
         }
@@ -90,7 +91,7 @@ class AiClientService
         $lastStatus = 'unknown';
         $lastException = null;
 
-        for ($attempt = 1; $attempt <= self::MAX_RETRIES; $attempt++) {
+        for ($attempt = 1; $attempt <= self::MAX_ATTEMPTS; $attempt++) {
             $lastException = null;
             try {
                 $result = OpenAI::responses()->create([
@@ -136,7 +137,7 @@ class AiClientService
 
             }
 
-            if ($attempt < self::MAX_RETRIES) {
+            if ($attempt < self::MAX_ATTEMPTS) {
                 sleep(self::RETRY_SLEEP_SECONDS); // 指定された秒数待ってリトライ
             }
         }

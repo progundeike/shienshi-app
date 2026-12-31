@@ -15,6 +15,7 @@ class UserResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
+            'id' => $this->resource->id,
             'username' => $this->resource->username,
             'isAdmin' => $this->resource->is_admin,
             'hasTwoFactorEnabled' => ! is_null($this->resource->two_factor_confirmed_at),

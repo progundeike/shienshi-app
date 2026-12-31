@@ -23,6 +23,7 @@ class QuestionRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'requestId' => 'sometimes|uuid',
             'examCode' => [
                 'required',
                 'string',

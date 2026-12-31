@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Cache;
 
 class AiExecutionLockService
 {
-    private const TTL_SECONDS = 180;
+    private const TTL_SECONDS = 120;
 
     public function __construct(private readonly string $store = 'redis') {}
 
