@@ -1,5 +1,5 @@
 import { FC, memo, useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { Box, Button } from "@chakra-ui/react";
 
@@ -22,6 +22,14 @@ type Props = {
 export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
     const { year, season, section } = props;
     const user = useAtomValue(userAtom);
+    const queryClient = useQueryClient();
+    const correctionKey = [
+        "corrections",
+        year,
+        season,
+        section,
+        user?.username,
+    ];
     const { fetchQuestions, fetchPurposeAndReviewComment } = useExam();
     const [isCorrecting, setIsCorrecting] = useState(false);
     const submitting = useRef(false);
@@ -48,7 +56,7 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
         isError: correctionError,
         refetch: refetchCorrections,
     } = useQuery<Correction[] | null, Error>({
-        queryKey: ["corrections", year, season, section, user?.username],
+        queryKey: correctionKey,
         retry: false,
         queryFn: async () => {
             const data = await fetchCorrection(year, season, section);
@@ -162,9 +170,9 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
                 section={section}
                 questions={questions}
                 corrections={corrections}
-                refetchCollections={() => {
+                onDeleted={() => {
                     setSubmitted(false);
-                    void refetchCorrections();
+                    queryClient.setQueryData(correctionKey, null);
                 }}
                 purpose={purposeAndReviewComment?.purpose ?? null}
                 reviewComment={purposeAndReviewComment?.reviewComment ?? null}

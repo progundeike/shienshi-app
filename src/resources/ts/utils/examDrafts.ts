@@ -1,7 +1,10 @@
 import type { Answer } from "../types/form";
 
 // 既存の答案と同じキー・配列形式を使用する。
-const answerKey = (exam: string) => `formData-${exam.replace(/_/g, "-")}`;
+const answerPrefix = "formData-";
+const questionPrefix = "aiQuestion-";
+const answerKey = (exam: string) => answerPrefix + exam.replace(/_/g, "-");
+const questionKey = (exam: string) => questionPrefix + exam.replace(/_/g, "-");
 
 function read(key: string) {
     try {
@@ -29,8 +32,6 @@ export function saveAnswers(exam: string, answers: Answer[] | null) {
     write(answerKey(exam), answers);
 }
 
-const questionKey = (exam: string) => `aiQuestion-${exam.replace(/_/g, "-")}`;
-
 function readQuestions(exam: string): Record<string, string> {
     const data = read(questionKey(exam));
     return data && typeof data === "object" && !Array.isArray(data) ? data : {};
@@ -47,4 +48,24 @@ export function saveQuestion(exam: string, question: string, message: string) {
     if (message) questions[question] = message;
     else delete questions[question];
     write(questionKey(exam), Object.keys(questions).length ? questions : null);
+}
+
+export function clearExamDrafts(exam: string) {
+    write(answerKey(exam), null);
+    write(questionKey(exam), null);
+}
+
+export function clearAllExamDrafts() {
+    try {
+        for (const key of Object.keys(sessionStorage)) {
+            if (
+                key.startsWith(answerPrefix) ||
+                key.startsWith(questionPrefix)
+            ) {
+                write(key, null);
+            }
+        }
+    } catch {
+        // 保存領域を参照できなくてもログアウトは完了させる。
+    }
 }

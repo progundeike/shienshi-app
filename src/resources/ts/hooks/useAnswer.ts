@@ -5,7 +5,7 @@ import { axiosInstance } from "./axiosInstance";
 import { useChakraToast } from "../utils/toastUtils";
 import { Correction } from "../components/organisms/QuestionAndAnswerInput";
 import type { Answer } from "../types/form";
-import { saveAnswers } from "../utils/examDrafts";
+import { clearExamDrafts, saveAnswers } from "../utils/examDrafts";
 import { submissionError } from "../utils/submissionError";
 
 export const useAnswer = () => {
@@ -53,19 +53,20 @@ export const useAnswer = () => {
         year: number,
         season: string,
         section: number,
-    ): Promise<void> => {
+    ): Promise<boolean> => {
         try {
-            await axiosInstance.delete(
+            const response = await axiosInstance.delete(
                 `/api/answer/${year}-${season}-${section}`,
             );
+            if (response.status !== 200)
+                throw new Error("Unexpected delete response");
+            clearExamDrafts(`${year}_${season}_${section}`);
+            return true;
         } catch (error) {
-            // 401認証切れのときはRouterのイベントリスナーで捕捉するため、ここではトーストを表示せずnullを返す
-            if (axios.isAxiosError(error) && error.response?.status === 401) {
-                return;
+            if (!axios.isAxiosError(error) || error.response?.status !== 401) {
+                showServerErrorToast("答案の削除に失敗しました");
             }
-
-            showServerErrorToast("答案の削除に失敗しました");
-            console.error(error);
+            return false;
         }
     };
 

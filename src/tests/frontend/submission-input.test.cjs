@@ -147,3 +147,65 @@ test('質問の送信中に同じ設問で書き始めた別の入力を消さ�
     await load('hooks/useQuestion.ts', deps).useQuestion().sendChat(exam, '1_1_0', '送信した質問');
     assert.equal(drafts.readQuestion(exam, '1_1_0'), '新しい質問');
 });
+
+function saveTwoExams() {
+    for (const code of [exam, otherExam]) {
+        drafts.saveAnswers(code, answers);
+        drafts.saveQuestion(code, '1_1_0', '未送信');
+    }
+    sessionStorage.setItem('exam-memo-2023-aki-1', 'メモ');
+}
+
+function checkDrafts(code, present) {
+    assert.deepEqual(drafts.readAnswers(code), present ? answers : []);
+    assert.equal(drafts.readQuestion(code, '1_1_0'), present ? '未送信' : '');
+    assert.equal(sessionStorage.getItem('exam-memo-2023-aki-1'), 'メモ');
+}
+
+test('解き直しは削除が成功した試験の答案と質問だけを消す', async () => {
+    saveTwoExams();
+    let failed = true;
+    const { deleteSubmittedAnswer } = hooks({ delete: async () => {
+        if (failed) throw failure(503);
+        return { status: 200 };
+    } });
+    assert.equal(await deleteSubmittedAnswer(2023, 'aki', 1), false);
+    checkDrafts(exam, true);
+    failed = false;
+    assert.equal(await deleteSubmittedAnswer(2023, 'aki', 1), true);
+    checkDrafts(exam, false);
+    checkDrafts(otherExam, true);
+});
+
+function auth(status) {
+    const { deps } = hooks({
+        post: async () => { if (status !== 200) throw failure(status); },
+        get: async () => { throw failure(401); },
+    });
+    return load('hooks/useAuth.ts', {
+        ...deps,
+        jotai: { useAtom: () => [null, () => {}] },
+        '../states/userAtom': {},
+        '../states/loadingAtom': {},
+        'react-router-dom': { useNavigate: () => () => {} },
+    }).useAuth();
+}
+
+test('認証切れの検出やログアウト失敗では入力を消さない', async () => {
+    saveTwoExams();
+    const { getUser, logout } = auth(503);
+    assert.equal(await getUser(), null);
+    checkDrafts(exam, true);
+    await assert.rejects(logout());
+    checkDrafts(exam, true);
+    checkDrafts(otherExam, true);
+});
+
+test('明示的なログアウト時には全試験の答案と質問を消し、メモは残す', async () => {
+    for (const status of [200, 401, 419]) {
+        saveTwoExams();
+        await auth(status).logout();
+        checkDrafts(exam, false);
+        checkDrafts(otherExam, false);
+    }
+});
