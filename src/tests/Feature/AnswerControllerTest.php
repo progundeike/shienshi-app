@@ -176,6 +176,32 @@ class AnswerControllerTest extends FeatureTestCase
     }
 
     #[Test]
+    public function ゼロの答案をaiに渡し添削結果とともに保存する(): void
+    {
+        $submittedText = '';
+        $this->mock(AiClientService::class)->expects('generateStructuredOutput')
+            ->andReturnUsing(function (array $prompt) use (&$submittedText): string {
+                $submittedText = $prompt[1]['content'];
+
+                return json_encode(['evaluations' => [
+                    ['questionCode' => '1_1_0', 'rating' => '◯', 'comment' => '正解です'],
+                ]], JSON_THROW_ON_ERROR);
+            });
+
+        $payload = $this->answerPayload([['questionCode' => '1_1_0', 'content' => '0']]);
+        $this->actingAs($this->normalUser)->postJson('/api/answer', $payload)->assertCreated();
+        $this->assertStringContainsString('[questionCode:1_1_0]設問1 (1) 0'.PHP_EOL, $submittedText);
+        $this->assertDatabaseHas('user_answers', [
+            'user_id' => $this->normalUser->id,
+            'exam_code' => $this->testExamCode,
+            'question_code' => '1_1_0',
+            'user_text' => '0',
+            'ai_rating' => '◯',
+            'ai_text' => '正解です',
+        ]);
+    }
+
+    #[Test]
     public function 無回答ではaiコメントを保存しない(): void
     {
         $this->actingAs($this->normalUser);

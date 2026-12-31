@@ -7,6 +7,7 @@ use App\Models\ModelAnswer;
 use App\Models\Question;
 use App\Models\UserAnswer;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Str;
 
 class ExamDataService
 {
@@ -172,11 +173,8 @@ class ExamDataService
                 }
             }
 
-            if ($userAnswers[$i]['userText']) {
-                $userAnswerText .= $userAnswers[$i]['userText'].PHP_EOL;
-            } else {
-                $userAnswerText .= '未回答'.PHP_EOL;
-            }
+            $answer = (string) $userAnswers[$i]['userText'];
+            $userAnswerText .= (Str::trim($answer) === '' ? '未回答' : $answer).PHP_EOL;
         }
 
         return $userAnswerText;

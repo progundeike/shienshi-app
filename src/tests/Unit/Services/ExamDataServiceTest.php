@@ -11,7 +11,7 @@ class ExamDataServiceTest extends TestCase
 {
     public static function blankAnswers(): array
     {
-        return [[''], [null]];
+        return [[''], [null], [" \t\n "], ['　']];
     }
 
     #[Test]
@@ -23,6 +23,18 @@ class ExamDataServiceTest extends TestCase
         ], []);
 
         $this->assertSame('[questionCode:2_0_0]設問2 未回答', trim($text));
+    }
+
+    #[Test]
+    public function 文字列のゼロを有効な答案として設問ラベルとともに出力する(): void
+    {
+        $text = (new ExamDataService)->convertUserAnswerToText([
+            ['questionCode' => '1_2_1', 'userText' => '0'],
+        ], [
+            ['questionCode' => '1_2_1', 'options' => [['label' => '空欄A']]],
+        ]);
+
+        $this->assertSame('[questionCode:1_2_1]設問1 (2) 空欄A0', trim($text));
     }
 
     #[Test]
