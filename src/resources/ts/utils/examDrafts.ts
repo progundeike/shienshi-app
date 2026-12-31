@@ -28,3 +28,23 @@ export function readAnswers(exam: string): Answer[] {
 export function saveAnswers(exam: string, answers: Answer[] | null) {
     write(answerKey(exam), answers);
 }
+
+const questionKey = (exam: string) => `aiQuestion-${exam.replace(/_/g, "-")}`;
+
+function readQuestions(exam: string): Record<string, string> {
+    const data = read(questionKey(exam));
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+}
+
+export function readQuestion(exam: string, question: string): string {
+    const message = readQuestions(exam)[question];
+    return typeof message === "string" ? message : "";
+}
+
+export function saveQuestion(exam: string, question: string, message: string) {
+    // 同じ試験の別カードで編集した内容を上書きしないよう、更新直前に読む。
+    const questions = readQuestions(exam);
+    if (message) questions[question] = message;
+    else delete questions[question];
+    write(questionKey(exam), Object.keys(questions).length ? questions : null);
+}

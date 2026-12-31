@@ -9,8 +9,7 @@ import {
     Center,
 } from "@chakra-ui/react";
 import { FC, memo, useState, useEffect, useCallback } from "react";
-import { useForm } from "react-hook-form";
-import { LuSend } from "react-icons/lu";
+import { readQuestion, saveQuestion } from "../../utils/examDrafts";
 import { RiCloseLargeFill } from "react-icons/ri";
 import { useQuestion } from "../../hooks/useQuestion";
 import { Dialogue } from "../../types/form";
@@ -21,10 +20,6 @@ type Props = {
     examCode: string;
     questionCode: string;
     onClose: () => void;
-};
-
-type Input = {
-    message: string;
 };
 
 export const AskToAICard: FC<Props> = memo((props) => {
@@ -39,7 +34,10 @@ export const AskToAICard: FC<Props> = memo((props) => {
         checkChatProcessingStatus,
     } = useQuestion();
     const [dialogues, setDialogues] = useState<Dialogue[]>([]);
-    const { register, handleSubmit, reset } = useForm<Input>();
+    const [message, setMessage] = useState(() =>
+        readQuestion(examCode, questionCode),
+    );
+    const [isSending, setIsSending] = useState(false);
 
     const onClickDeleteDialogues = async () => {
         try {
@@ -50,37 +48,21 @@ export const AskToAICard: FC<Props> = memo((props) => {
         }
     };
 
-    const onSubmit = async (data: Input) => {
-        setIsAwaitingChatResponse(true);
+    const onSubmit = async () => {
+        if (!message.trim() || isSending) return;
+        setIsSending(true);
         try {
-            setDialogues((prevDialogues) => [
-                ...prevDialogues,
-                { role: "user", content: data.message },
+            const response = await sendChat(examCode, questionCode, message);
+            if (!response) return;
+
+            setDialogues((previous) => [
+                ...previous,
+                { role: "user", content: message },
+                { role: "assistant", content: response },
             ]);
-
-            reset(); //入力フォームを先にリセット
-
-            const response = await sendChat(
-                examCode,
-                questionCode,
-                data.message,
-            );
-
-            if (!response) {
-                return;
-            }
-
-            setDialogues((prevDialogues) => [
-                ...prevDialogues,
-                {
-                    role: "assistant",
-                    content: response,
-                },
-            ]);
-        } catch (error) {
-            console.error(error);
+            setMessage("");
         } finally {
-            setIsAwaitingChatResponse(false);
+            setIsSending(false);
         }
     };
 
@@ -180,12 +162,29 @@ export const AskToAICard: FC<Props> = memo((props) => {
                             {dialogues.map((dialogue, index) => (
                                 <DialogueBox key={index} dialogue={dialogue} />
                             ))}
-                            {isAwaitingChatResponse ? (
+                            {isSending && (
+                                <DialogueBox
+                                    dialogue={{
+                                        role: "user",
+                                        content: message,
+                                    }}
+                                />
+                            )}
+                            {isSending || isAwaitingChatResponse ? (
                                 <ChatLoadingSpinner />
                             ) : (
                                 <>
                                     <Textarea
-                                        {...register("message")}
+                                        value={message}
+                                        onChange={(event) => {
+                                            const value = event.target.value;
+                                            setMessage(value);
+                                            saveQuestion(
+                                                examCode,
+                                                questionCode,
+                                                value,
+                                            );
+                                        }}
                                         placeholder="質問を入力してください"
                                     />
 
@@ -203,11 +202,11 @@ export const AskToAICard: FC<Props> = memo((props) => {
                                         <Button
                                             backgroundColor="#60A5FA"
                                             color="white"
-                                            onClick={handleSubmit(onSubmit)}
+                                            onClick={onSubmit}
+                                            isDisabled={!message.trim()}
                                             ml="auto"
                                             borderRadius="100px"
                                         >
-                                            {/* <LuSend size="1.5rem" /> */}
                                             送信
                                         </Button>
                                     </Flex>

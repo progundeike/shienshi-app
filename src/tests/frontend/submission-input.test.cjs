@@ -102,3 +102,48 @@ test('保存領域の破損や使用制限があっても、入力や提出を�
     const { submitAnswer } = hooks({ post: async () => ({ status: 201 }) });
     assert.equal(await submitAnswer(answers, 2023, 'aki', 1), true);
 });
+
+test('AI質問を試験単位のJSONに保存し、成功した設問だけを消す', async () => {
+    drafts.saveQuestion(exam, '1_1_0', '質問1');
+    drafts.saveQuestion(exam, '1_2_0', '質問2');
+    drafts.saveQuestion(otherExam, '1_1_0', '別の試験');
+    assert.deepEqual(JSON.parse(sessionStorage.getItem('aiQuestion-2023-aki-1')), {
+        '1_1_0': '質問1', '1_2_0': '質問2',
+    });
+    const { deps } = hooks({ post: async () => ({ status: 200, data: '回答' }) });
+    const { sendChat } = load('hooks/useQuestion.ts', deps).useQuestion();
+    assert.equal(await sendChat(exam, '1_1_0', '質問1'), '回答');
+    assert.equal(drafts.readQuestion(exam, '1_1_0'), '');
+    assert.equal(drafts.readQuestion(exam, '1_2_0'), '質問2');
+    assert.equal(drafts.readQuestion(otherExam, '1_1_0'), '別の試験');
+    drafts.saveQuestion(exam, '1_2_0', '');
+    assert.equal(sessionStorage.getItem('aiQuestion-2023-aki-1'), null);
+});
+
+test('AI質問の失敗・空の回答・メンテナンス画面で入力を消さない', async () => {
+    drafts.saveQuestion(exam, '1_1_0', '質問');
+    for (const response of [
+        failure(401), failure(429), failure(503), failure(),
+        { status: 200, data: ' ' }, { status: 200, data: {} },
+        { status: 200, data: '<html>', headers: { 'content-type': 'text/html' } },
+    ]) {
+        const { deps, warnings } = hooks({ post: async () => {
+            if (response.isAxiosError) throw response;
+            return response;
+        } });
+        const { sendChat } = load('hooks/useQuestion.ts', deps).useQuestion();
+        assert.equal(await sendChat(exam, '1_1_0', '質問'), '');
+        assert.equal(drafts.readQuestion(exam, '1_1_0'), '質問');
+        assert.equal(warnings.length, response.response?.status === 401 ? 0 : 1);
+    }
+});
+
+test('質問の送信中に同じ設問で書き始めた別の入力を消さない', async () => {
+    drafts.saveQuestion(exam, '1_1_0', '送信した質問');
+    const { deps } = hooks({ post: async () => {
+        drafts.saveQuestion(exam, '1_1_0', '新しい質問');
+        return { status: 200, data: '回答' };
+    } });
+    await load('hooks/useQuestion.ts', deps).useQuestion().sendChat(exam, '1_1_0', '送信した質問');
+    assert.equal(drafts.readQuestion(exam, '1_1_0'), '新しい質問');
+});

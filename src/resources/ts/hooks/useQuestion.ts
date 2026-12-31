@@ -1,10 +1,12 @@
 import { axiosInstance } from "./axiosInstance";
 
+import { readQuestion, saveQuestion } from "../utils/examDrafts";
+import { submissionError } from "../utils/submissionError";
 import { Dialogue, ErrorResponse } from "../types/form";
 import { useChakraToast } from "../utils/toastUtils";
 
 export const useQuestion = () => {
-    const { showServerErrorToast } = useChakraToast();
+    const { showServerErrorToast, showWarningToast } = useChakraToast();
 
     const sendChat = async (
         examCode: string,
@@ -20,15 +22,21 @@ export const useQuestion = () => {
                 message,
             });
 
-            // 成功
-            if (response.status === 200 && typeof response.data === "string") {
-                return response.data;
+            if (
+                response.status !== 200 ||
+                typeof response.data !== "string" ||
+                !response.data.trim() ||
+                String(response.headers?.["content-type"]).includes("text/html")
+            ) {
+                throw new Error("Unexpected chat response");
             }
-            // 失敗
-            return "";
+            if (readQuestion(examCode, questionCode) === message) {
+                saveQuestion(examCode, questionCode, "");
+            }
+            return response.data;
         } catch (error) {
-            // 予期しないサーバーエラー
-            showServerErrorToast("質問の送信に失敗しました");
+            const warning = submissionError(error);
+            if (warning) showWarningToast(warning);
             return "";
         }
     };
@@ -40,12 +48,11 @@ export const useQuestion = () => {
             );
 
             // 成功
-            if (response.status === 200) {
+            if (response.status === 200 && Array.isArray(response.data)) {
                 return response.data;
             }
 
-            // 失敗
-            return "";
+            throw new Error("Invalid dialogues");
         } catch (error) {
             showServerErrorToast("質問履歴の取得に失敗しました");
             return [];
