@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Jobs\SendSlackNotification;
 use App\Models\Inquiry;
 use App\Notifications\SlackNotification;
+use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use PHPUnit\Framework\Attributes\Test;
+use RuntimeException;
 use Tests\Feature\Support\FeatureTestCase;
 
 class InquiryControllerTest extends FeatureTestCase
@@ -97,6 +99,27 @@ class InquiryControllerTest extends FeatureTestCase
         ]);
         $response->assertCreated()->assertJson(['message' => 'ok']);
         Notification::assertSentOnDemandTimes(SlackNotification::class, 1);
+        Notification::assertSentOnDemand(SlackNotification::class,
+            function (SlackNotification $notification, array $channels, object $recipient) use ($inquiry): bool {
+                $text = $notification->toSlack($recipient)->toArray()['text'];
+
+                return $channels === ['slack']
+                    && str_contains($text, '問い合わせ')
+                    && ! str_contains($text, $inquiry['name'])
+                    && ! str_contains($text, $inquiry['email'])
+                    && ! str_contains($text, $inquiry['message']);
+            });
+    }
+
+    #[Test]
+    public function slackへの通知が失敗しても問い合わせは保存される(): void
+    {
+        $this->mock(Dispatcher::class)->expects('send')->andThrow(new RuntimeException('通知失敗'));
+        $payload = $this->inquiryPayload();
+
+        $this->postJson('/api/inquiry', $payload)->assertCreated();
+
+        $this->assertDatabaseHas('inquiries', ['message' => $payload['message']]);
     }
 
     #[Test]
