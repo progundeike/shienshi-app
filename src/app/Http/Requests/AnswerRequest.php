@@ -23,7 +23,6 @@ class AnswerRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'requestId' => 'sometimes|uuid',
             'year' => 'required|integer|between:2010,2099',
             'season' => 'required|in:haru,aki',
             'section' => 'required|integer|between:1,5',

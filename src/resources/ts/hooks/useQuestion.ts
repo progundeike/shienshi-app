@@ -1,39 +1,87 @@
-import type { Dialogue } from "../types/form";
 import { axiosInstance } from "./axiosInstance";
-import { queryOptions, useAiSubmission } from "./useAiSubmission";
 
-function questionApi(examCode: string, questionCode?: string) {
-    return {
-        async post(message: string, requestId: string) {
-            await axiosInstance.post(
-                "/api/chat",
-                {
-                    examCode,
-                    questionCode,
-                    message,
-                    requestId,
-                },
-                { timeout: 100_000 },
-            );
-        },
-        async results() {
-            const { data } = await axiosInstance.get<Dialogue[]>(
-                `/api/dialogues/${examCode}/${questionCode}`,
-                queryOptions,
-            );
-            if (
-                !Array.isArray(data) ||
-                data.some((row) => typeof row?.content !== "string")
-            ) {
-                throw new Error("Invalid dialogues");
+import { Dialogue, ErrorResponse } from "../types/form";
+import { useChakraToast } from "../utils/toastUtils";
+
+export const useQuestion = () => {
+    const { showServerErrorToast } = useChakraToast();
+
+    const sendChat = async (
+        examCode: string,
+        questionCode: string,
+        message: string,
+    ): Promise<string> => {
+        try {
+            const response = await axiosInstance.post<
+                ErrorResponse | string | null
+            >("/api/chat", {
+                examCode,
+                questionCode,
+                message,
+            });
+
+            // 成功
+            if (response.status === 200 && typeof response.data === "string") {
+                return response.data;
             }
-            return data;
-        },
+            // 失敗
+            return "";
+        } catch (error) {
+            // 予期しないサーバーエラー
+            showServerErrorToast("質問の送信に失敗しました");
+            return "";
+        }
     };
-}
 
-export const useQuestion = (exam: string, question: string) =>
-    useAiSubmission(exam, question, questionApi);
+    const fetchDialogues = async (examCode: string, questionCode: String) => {
+        try {
+            const response = await axiosInstance.get<Dialogue[]>(
+                `/api/dialogues/${examCode}/${questionCode}`,
+            );
 
-export const deleteDialogues = (exam: string, question: string) =>
-    axiosInstance.delete(`/api/dialogues/${exam}/${question}`, queryOptions);
+            // 成功
+            if (response.status === 200) {
+                return response.data;
+            }
+
+            // 失敗
+            return "";
+        } catch (error) {
+            showServerErrorToast("質問履歴の取得に失敗しました");
+            return [];
+        }
+    };
+
+    const deleteDialogues = async (examCode: string, questionCode: String) => {
+        try {
+            const response = await axiosInstance.delete<Dialogue[]>(
+                `/api/dialogues/${examCode}/${questionCode}`,
+            );
+        } catch (error) {
+            showServerErrorToast("質問履歴の削除に失敗しました");
+        }
+    };
+
+    const checkChatProcessingStatus = async (
+        examCode: string,
+        questionCode: string,
+    ): Promise<"processing" | "idle"> => {
+        try {
+            const response = await axiosInstance.get<{
+                status: "processing" | "idle";
+            }>(`/api/chat-processing-status/${examCode}/${questionCode}`);
+            return response.data.status;
+        } catch (error) {
+            showServerErrorToast("処理状況の確認に失敗しました");
+            console.error(error);
+            return "idle";
+        }
+    };
+
+    return {
+        sendChat,
+        fetchDialogues,
+        deleteDialogues,
+        checkChatProcessingStatus,
+    };
+};
