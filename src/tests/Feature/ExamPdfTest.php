@@ -2,10 +2,14 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 use Tests\Feature\Support\FeatureTestCase;
 use Tests\Feature\Support\UsesTemporaryStorage;
 
@@ -47,6 +51,27 @@ class ExamPdfTest extends FeatureTestCase
         $this->deleteJson('/api/admin/delete-pdf/2099-haru-1')->assertOk();
         Storage::disk('public')->assertMissing(self::PATH);
         $this->getJson('/api/exam/2099-haru-1')->assertNotFound();
+    }
+
+    #[Test]
+    #[TestWith([false], '保存先がfalseを返す')]
+    #[TestWith([true], '保存先が例外を投げる')]
+    public function pdfを保存できなければエラーを記録して失敗を返す(bool $throws): void
+    {
+        $log = Log::spy();
+        $disk = $this->createMock(FilesystemAdapter::class);
+        $write = $disk->expects($this->once())->method('putFileAs');
+        if ($throws) {
+            $write->willThrowException(new RuntimeException('書き込み失敗'));
+        } else {
+            $write->willReturn(false);
+        }
+        Storage::set('public', $disk);
+
+        $file = UploadedFile::fake()->create('exam.pdf', 100, 'application/pdf');
+        $this->actingAs($this->adminUser)->postJson('/api/admin/upload-pdf', $this->payload($file))
+            ->assertStatus(500)->assertExactJson(['error' => 'Failed to upload PDF']);
+        $log->shouldHaveReceived('error')->once();
     }
 
     public static function invalidFiles(): array
