@@ -1,7 +1,7 @@
-import { FC, memo, useCallback, useEffect, useState } from "react";
+import { FC, memo, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { Box } from "@chakra-ui/react";
+import { Box, Button } from "@chakra-ui/react";
 
 import { useExam } from "../../hooks/useExam";
 import { userAtom } from "../../states/userAtom";
@@ -24,6 +24,8 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
     const user = useAtomValue(userAtom);
     const { fetchQuestions, fetchPurposeAndReviewComment } = useExam();
     const [isCorrecting, setIsCorrecting] = useState(false);
+    const submitting = useRef(false);
+    const [submitted, setSubmitted] = useState(false);
     const { submitAnswer, checkAnswerProcessingStatus, fetchCorrection } =
         useAnswer();
 
@@ -42,9 +44,12 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
     const {
         data: corrections,
         isLoading: correctionsLoading,
+        isFetching: fetchingCorrections,
+        isError: correctionError,
         refetch: refetchCorrections,
     } = useQuery<Correction[] | null, Error>({
-        queryKey: ["corrections", year, season, section],
+        queryKey: ["corrections", year, season, section, user?.username],
+        retry: false,
         queryFn: async () => {
             const data = await fetchCorrection(year, season, section);
             return data;
@@ -77,17 +82,16 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
 
     const handleSubmitAnswer = useCallback(
         async (answers: Answer[]) => {
-            if (!user) return;
-
+            if (!user || submitting.current) return;
+            submitting.current = true;
             setIsCorrecting(true);
-
             try {
-                await submitAnswer(answers, year, season, section);
-                await refetchCorrections();
-            } catch (error) {
-                console.error(error);
-                throw error;
+                if (await submitAnswer(answers, year, season, section)) {
+                    setSubmitted(true);
+                    await refetchCorrections();
+                }
             } finally {
+                submitting.current = false;
                 setIsCorrecting(false);
             }
         },
@@ -149,22 +153,8 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
         return <Box>設問を取得できませんでした</Box>;
     }
 
-    // 添削中に表示するコンポーネント
-    if (isCorrecting) {
-        // if (true) {
-        return (
-            <CorrectionLoadingSpinner
-                purpose={purposeAndReviewComment?.purpose ?? null}
-                reviewComment={purposeAndReviewComment?.reviewComment ?? null}
-                isPurposeAndReviewCommentLoading={
-                    purposeAndReviewCommentLoading
-                }
-            />
-        );
-    }
-
     // 添削後に表示するコンポーネント
-    if (user && corrections) {
+    if (user && !isCorrecting && corrections) {
         return (
             <DisplayCorrections
                 year={year}
@@ -172,22 +162,55 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
                 section={section}
                 questions={questions}
                 corrections={corrections}
-                refetchCollections={refetchCorrections}
+                refetchCollections={() => {
+                    setSubmitted(false);
+                    void refetchCorrections();
+                }}
                 purpose={purposeAndReviewComment?.purpose ?? null}
                 reviewComment={purposeAndReviewComment?.reviewComment ?? null}
             />
         );
     }
 
-    // 添削前に表示するコンポーネント
+    if (user && !isCorrecting && (submitted || correctionError)) {
+        return (
+            <Box role="alert">
+                {submitted && "答案は提出されました。"}
+                添削結果を取得できませんでした。
+                <Button
+                    size="sm"
+                    isLoading={fetchingCorrections}
+                    onClick={() => void refetchCorrections()}
+                >
+                    再取得
+                </Button>
+            </Box>
+        );
+    }
+
+    // 送信中もフォームを残し、保存領域を使えない場合も入力を失わないようにする。
     return (
-        <QuestionAndAnswerInput
-            year={year}
-            season={season}
-            section={section}
-            questions={questions}
-            onSubmitAnswer={handleSubmitAnswer}
-            isCorrecting={isCorrecting}
-        />
+        <>
+            {isCorrecting && (
+                <CorrectionLoadingSpinner
+                    purpose={purposeAndReviewComment?.purpose ?? null}
+                    reviewComment={
+                        purposeAndReviewComment?.reviewComment ?? null
+                    }
+                    isPurposeAndReviewCommentLoading={
+                        purposeAndReviewCommentLoading
+                    }
+                />
+            )}
+            <QuestionAndAnswerInput
+                key={`${year}-${season}-${section}`}
+                year={year}
+                season={season}
+                section={section}
+                questions={questions}
+                onSubmitAnswer={handleSubmitAnswer}
+                isCorrecting={isCorrecting}
+            />
+        </>
     );
 });

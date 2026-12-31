@@ -98,7 +98,7 @@ export const ExamPage: FC = memo(() => {
             />
             {isDesktop && windowNotice}
             {!isDesktop && (
-                <Box key="mobile-answers" minH="100vh" fontSize="sm" w="90%" mx="auto">
+                <Box key={`mobile-${memoStorageKey}`} minH="100vh" fontSize="sm" w="90%" mx="auto">
                     <Box p={2}>
                         <AnswerAndCorrectionForm
                             year={parsedYear}

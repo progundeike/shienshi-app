@@ -1,8 +1,9 @@
 import { VStack, Button, Box, Text, Divider } from "@chakra-ui/react";
 import { FC, memo, useEffect, Fragment, useMemo } from "react";
-import { SubmitHandler, useForm, useWatch } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { useAtomValue } from "jotai";
 
+import { readAnswers, saveAnswers } from "../../utils/examDrafts";
 import { userAtom } from "../../states/userAtom";
 import { NeedRegister } from "../molecules/NeedRegister";
 import { RadioQuestionForm } from "../molecules/RadioQuestionForm";
@@ -35,62 +36,33 @@ export const QuestionAndAnswerInput: FC<Props> = memo((props) => {
     const { year, season, section, questions, onSubmitAnswer, isCorrecting } =
         props;
     const user = useAtomValue(userAtom);
-    const STORAGE_KEY = `formData-${year}-${season}-${section}`;
-
-    const initialAnswers = useMemo(
-        () =>
-            questions.map((q) => ({
-                questionCode: `${q.questionNumber}_${q.subQuestionNumber}_${q.smallQuestionNumber}`,
-                content: q.type === "checkbox" ? [] : "",
-            })),
-        [questions],
-    );
-
+    const exam = `${year}_${season}_${section}`;
     const defaultAnswers = useMemo(() => {
-        const storedData = sessionStorage.getItem(STORAGE_KEY);
+        const saved = readAnswers(exam);
+        return questions.map((q) => {
+            const questionCode = `${q.questionNumber}_${q.subQuestionNumber}_${q.smallQuestionNumber}`;
+            return {
+                questionCode,
+                content:
+                    saved.find(
+                        (answer) => answer?.questionCode === questionCode,
+                    )?.content ?? (q.type === "checkbox" ? [] : ""),
+            };
+        });
+    }, [exam, questions]);
 
-        if (!storedData) {
-            return initialAnswers;
-        }
-
-        try {
-            return JSON.parse(storedData) as Answer[];
-        } catch {
-            sessionStorage.removeItem(STORAGE_KEY);
-            return initialAnswers;
-        }
-    }, [STORAGE_KEY, initialAnswers]);
-
-    const {
-        handleSubmit,
-        control,
-        formState: { errors },
-        reset,
-    } = useForm<{ answers: Answer[] }>({
-        defaultValues: {
-            answers: defaultAnswers,
-        },
-    });
-
-    const onSubmit: SubmitHandler<{ answers: Answer[] }> = async (data) => {
-        await onSubmitAnswer(data.answers);
-
-        // 提出後にフォームをリセット
-        sessionStorage.removeItem(STORAGE_KEY);
-        reset({ answers: initialAnswers });
-    };
-
-    // 入力が変更されたらsessionStorageに保存
-    const answersWatch = useWatch({
-        control,
-        name: "answers",
+    const { handleSubmit, control, watch, getValues } = useForm<{
+        answers: Answer[];
+    }>({
+        defaultValues: { answers: defaultAnswers },
     });
 
     useEffect(() => {
-        if (answersWatch) {
-            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(answersWatch));
-        }
-    }, [answersWatch, STORAGE_KEY]);
+        const subscription = watch(() =>
+            saveAnswers(exam, getValues("answers")),
+        );
+        return () => subscription.unsubscribe();
+    }, [exam, watch, getValues]);
 
     return (
         <>
@@ -102,7 +74,13 @@ export const QuestionAndAnswerInput: FC<Props> = memo((props) => {
                 </Box>
             )}
 
-            <form onSubmit={handleSubmit(onSubmit)} autoComplete="off">
+            <form
+                hidden={isCorrecting}
+                onSubmit={handleSubmit(({ answers }) =>
+                    onSubmitAnswer(answers),
+                )}
+                autoComplete="off"
+            >
                 <VStack align="stretch">
                     {/* 設問をループ */}
                     {questions &&
