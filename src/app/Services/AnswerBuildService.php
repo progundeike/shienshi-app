@@ -26,8 +26,8 @@ class AnswerBuildService
 
             $questionAndAnswerText .= $this->convertQuestionToString($examQuestions[$i]);
 
-            // labelがあれば追加
-            if ($examQuestions[$i]['options'] && isset($examQuestions[$i]['options'][0]['label'])) {
+            // radioのラベルは解答群に含まれるため、他の形式の解答欄ラベルだけを追加する。
+            if ($examQuestions[$i]['type'] !== 'radio' && isset($examQuestions[$i]['options'][0]['label'])) {
                 $questionAndAnswerText .= $examQuestions[$i]['options'][0]['label'];
             }
 
