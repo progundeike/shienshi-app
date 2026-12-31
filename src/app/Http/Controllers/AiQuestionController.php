@@ -11,6 +11,7 @@ use App\Services\AiExecutionLockService;
 use App\Services\AnswerBuildService;
 use App\Services\ExamDataService;
 use App\Services\PromptService;
+use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -53,7 +54,7 @@ class AiQuestionController extends Controller
             // processingの管理
             $processingKey = $this->aiExecutionLockService->keyForAiQuestion($userId, $examCode, $questionCode);
 
-            return $this->aiExecutionLockService->run($processingKey, function () use (
+            return $this->aiExecutionLockService->run($processingKey, function (Closure $prepareToSave) use (
                 $requestId,
                 $examCode,
                 $questionCode,
@@ -124,6 +125,7 @@ class AiQuestionController extends Controller
 
                 $dialogue->user_id = $userId;
                 $dialogue->request_id = $requestId;
+                $prepareToSave();
                 $dialogue->save();
 
                 // AIの回答を返す

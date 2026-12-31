@@ -430,4 +430,23 @@ class AnswerControllerTest extends FeatureTestCase
         });
         $this->assertFalse($locks->isProcessing('answer-timeout'));
     }
+
+    #[Test]
+    public function 処理ロックの期限後に返った添削で保存済みの答案を上書きしない(): void
+    {
+        $this->app->instance(AiExecutionLockService::class, new AiExecutionLockService('array'));
+        $this->mock(AiClientService::class)->expects('generateStructuredOutput')
+            ->andReturnUsing(function (): string {
+                $this->travel(121)->seconds();
+
+                return '{"evaluations":[{"questionCode":"1_1_0","rating":"◯","comment":"遅延"}]}';
+            });
+        try {
+            $this->actingAs($this->normalUser)->postJson('/api/answer', $this->answerPayload())
+                ->assertStatus(429);
+            $this->assertDatabaseMissing('user_answers', ['ai_text' => '遅延']);
+        } finally {
+            $this->travelBack();
+        }
+    }
 }

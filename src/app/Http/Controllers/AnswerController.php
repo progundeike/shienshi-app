@@ -14,6 +14,7 @@ use App\Services\AiExecutionLockService;
 use App\Services\AnswerBuildService;
 use App\Services\ExamDataService;
 use App\Services\PromptService;
+use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,7 +44,7 @@ class AnswerController extends Controller
             $examCode = $validated['year'].'_'.$validated['season'].'_'.$validated['section'];
             $processingKey = $this->aiExecutionLockService->keyForAnswer($userId, $examCode);
 
-            return $this->aiExecutionLockService->run($processingKey, function () use (
+            return $this->aiExecutionLockService->run($processingKey, function (Closure $prepareToSave) use (
                 $requestId,
                 $examCode,
                 $validated,
@@ -102,6 +103,7 @@ class AnswerController extends Controller
                 $aiResponseMap = $this->buildAiResponseMap($evaluations);
                 $rows = $this->buildUpsertRows($userAnswers, $aiResponseMap, $examCode, $userId, $requestId);
 
+                $prepareToSave();
                 DB::transaction(function () use ($rows, $userId, $examCode) {
                     UserAnswer::upsert($rows, ['user_id', 'exam_code', 'question_code'], ['user_text', 'ai_rating', 'ai_text', 'updated_at', 'request_id']);
 
