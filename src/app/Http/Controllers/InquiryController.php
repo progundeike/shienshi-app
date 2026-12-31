@@ -39,7 +39,7 @@ class InquiryController extends Controller
 
         $inquiryData = [
             'name' => $validated['name'],
-            'email' => $validated['email'],
+            'email' => $validated['email'] ?? null,
             'message' => $validated['message'],
         ];
         $inquiry = new Inquiry($inquiryData);

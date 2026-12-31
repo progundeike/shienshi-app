@@ -77,6 +77,21 @@ class InquiryControllerTest extends FeatureTestCase
     }
 
     #[Test]
+    public function メールアドレスのキーを省略しても問い合わせを一件保存する(): void
+    {
+        Bus::fake([SendSlackNotification::class]);
+        $before = Inquiry::count();
+        $inquiry = ['name' => 'ゲスト', 'message' => 'メールアドレスなしの問い合わせ'];
+
+        $this->postJson('/api/inquiry', $inquiry + ['opened_at' => time() - 10])
+            ->assertCreated()->assertJson(['message' => 'ok']);
+
+        $this->assertDatabaseCount('inquiries', $before + 1);
+        $this->assertDatabaseHas('inquiries', $inquiry + ['user_id' => null, 'email' => null]);
+        Bus::assertDispatchedAfterResponseTimes(SendSlackNotification::class, 1);
+    }
+
+    #[Test]
     public function ゲストユーザーが問い合わせを送れる(): void
     {
         // 投稿内容
