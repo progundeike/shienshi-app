@@ -192,18 +192,22 @@ class AdminController extends Controller
 
         // ファイルの保存処理 既存ファイルがある場合、勝手に上書きされる
         try {
-            $request->file('file')->storeAs(
+            $path = $request->file('file')->storeAs(
                 $directory,
                 "{$validated['year']}_{$validated['season']}_{$validated['section']}.pdf",
                 'public'
             );
 
-            return response()->json(['message' => 'PDF uploaded successfully'], 201);
+            if ($path !== false) {
+                return response()->json(['message' => 'PDF uploaded successfully'], 201);
+            }
+
+            Log::error('Failed to upload PDF: storeAs returned false');
         } catch (\Exception $e) {
             Log::error('Failed to upload PDF: '.$e->getMessage());
-
-            return response()->json(['error' => 'Failed to upload PDF'], 500);
         }
+
+        return response()->json(['error' => 'Failed to upload PDF'], 500);
     }
 
     public function getModelAnswers(string $examCode): JsonResponse
