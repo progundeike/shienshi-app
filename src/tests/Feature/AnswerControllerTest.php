@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Exceptions\AiResponseException;
-use App\Models\User;
+use App\Models\ModelAnswer;
 use App\Services\AiClientService;
 use App\Services\AiExecutionLockService;
 use Illuminate\Contracts\Cache\LockProvider;
@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Mockery\Expectation;
 use Mockery\MockInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\Support\FeatureTestCase;
 
@@ -56,11 +57,9 @@ class AnswerControllerTest extends FeatureTestCase
     {
         Log::spy();
         $this->mock(AiClientService::class)->shouldNotReceive('generateStructuredOutput');
-        /** @var User $user */
-        $user = User::factory()->createOne();
-        $this->actingAs($user);
+        $this->actingAs($this->normalUser);
 
-        $processingKey = app(AiExecutionLockService::class)->keyForAnswer($user->id, $this->testExamCode);
+        $processingKey = app(AiExecutionLockService::class)->keyForAnswer($this->normalUser->id, $this->testExamCode);
 
         $store = Cache::store('redis')->getStore();
         if (! $store instanceof LockProvider) {
@@ -69,17 +68,12 @@ class AnswerControllerTest extends FeatureTestCase
         $lock = $store->lock($processingKey, 60);
         $this->assertTrue($lock->get());
 
-        $payLoad = [
-            'year' => $this->testExamYear,
-            'season' => $this->testExamSeason,
-            'section' => $this->testExamSection,
-            'answers' => [
-                ['questionCode' => '1_1_0', 'content' => 'test'],
-            ],
-        ];
+        $payload = $this->answerPayload();
 
         try {
-            $response = $this->postJson('/api/answer', $payLoad, ['Accept' => 'application/json']);
+            $this->getJson("/api/answer-processing-status/{$this->testExamCode}")
+                ->assertOk()->assertJsonPath('status', 'processing');
+            $response = $this->postJson('/api/answer', $payload, ['Accept' => 'application/json']);
             $response->assertStatus(429);
         } finally {
             $lock->release();
@@ -91,23 +85,9 @@ class AnswerControllerTest extends FeatureTestCase
     {
         Log::spy();
 
-        /** @var User $user */
-        $user = User::factory()->createOne();
-        $this->actingAs($user);
+        $this->actingAs($this->normalUser);
 
-        $payLoad = [
-            'year' => $this->testExamYear,
-            'season' => $this->testExamSeason,
-            'section' => $this->testExamSection,
-            'answers' => [
-                ['questionCode' => '1_1_0', 'content' => 'test'],
-            ],
-        ];
-
-        // ロックを解除しておく
-        $examCode = $payLoad['year'].'_'.$payLoad['season'].'_'.$payLoad['section'];
-        $processingKey = app(AiExecutionLockService::class)->keyForAnswer($user->id, $examCode);
-        Cache::store('redis')->forget($processingKey);
+        $payload = $this->answerPayload();
 
         $this->mock(AiClientService::class, function (MockInterface $mock) {
             /** @var Expectation $exception */
@@ -118,7 +98,7 @@ class AnswerControllerTest extends FeatureTestCase
                 ->andThrow(new AiResponseException('AI failed'));
         });
 
-        $response = $this->postJson('/api/answer', $payLoad, ['Accept' => 'application/json']);
+        $response = $this->postJson('/api/answer', $payload, ['Accept' => 'application/json']);
         $response->assertStatus(502);
         $response->assertJson(['message' => 'AIとの接続に不具合が生じております。しばらく経ってから再度お試しください。']);
     }
@@ -126,41 +106,13 @@ class AnswerControllerTest extends FeatureTestCase
     #[Test]
     public function ユーザーが答案を提出してaiの添削を保存できる(): void
     {
+        $this->normalUser->userAnswers()->delete();
         $this->actingAs($this->normalUser);
 
-        $this->mock(
-            AiClientService::class,
-            function (MockInterface $mock): void {
-                /** @var Expectation $expectation */
-                $expectation = $mock->shouldReceive('generateStructuredOutput');
-
-                $expectation
-                    ->once()
-                    ->andReturn(
-                        json_encode([
-                            'evaluations' => [
-                                [
-                                    'questionCode' => '1_1_0',
-                                    'rating' => '◯',
-                                    'comment' => 'ダミーの添削です。',
-                                ],
-                            ],
-                        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
-                    );
-            }
-        );
-
-        $payload = [
-            'year' => $this->testExamYear,
-            'season' => $this->testExamSeason,
-            'section' => $this->testExamSection,
-            'answers' => [
-                [
-                    'questionCode' => '1_1_0',
-                    'content' => 'test',
-                ],
-            ],
-        ];
+        $this->mockEvaluations([
+            ['questionCode' => '1_1_0', 'rating' => '◯', 'comment' => 'ダミーの添削です。'],
+        ]);
+        $payload = $this->answerPayload([['questionCode' => '1_1_0', 'content' => 'test']]);
 
         $response = $this->postJson('/api/answer', $payload);
         $response->assertCreated();
@@ -206,17 +158,7 @@ class AnswerControllerTest extends FeatureTestCase
             }
         );
 
-        $payload = [
-            'year' => $this->testExamYear,
-            'season' => $this->testExamSeason,
-            'section' => $this->testExamSection,
-            'answers' => [
-                [
-                    'questionCode' => '1_1_0',
-                    'content' => 'test',
-                ],
-            ],
-        ];
+        $payload = $this->answerPayload();
 
         // 3回までは成功
         for ($i = 0; $i < 3; $i++) {
@@ -236,39 +178,10 @@ class AnswerControllerTest extends FeatureTestCase
     {
         $this->actingAs($this->normalUser);
 
-        $this->mock(
-            AiClientService::class,
-            function (MockInterface $mock): void {
-                /** @var Expectation $expectation */
-                $expectation = $mock->shouldReceive('generateStructuredOutput');
-
-                $expectation
-                    ->once()
-                    ->andReturn(
-                        json_encode([
-                            'evaluations' => [
-                                [
-                                    'questionCode' => '1_1_0',
-                                    'rating' => '×',
-                                    'comment' => '',
-                                ],
-                            ],
-                        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
-                    );
-            }
-        );
-
-        $payload = [
-            'year' => $this->testExamYear,
-            'season' => $this->testExamSeason,
-            'section' => $this->testExamSection,
-            'answers' => [
-                [
-                    'questionCode' => '1_1_0',
-                    'content' => '',
-                ],
-            ],
-        ];
+        $this->mockEvaluations([
+            ['questionCode' => '1_1_0', 'rating' => '◯', 'comment' => '無回答には保存しないコメント'],
+        ]);
+        $payload = $this->answerPayload([['questionCode' => '1_1_0', 'content' => '']]);
 
         $response = $this->postJson('/api/answer', $payload);
         $response->assertCreated();
@@ -281,5 +194,165 @@ class AnswerControllerTest extends FeatureTestCase
             'ai_rating' => '×',
             'ai_text' => null,
         ]);
+    }
+
+    private function answerPayload(array $answers = [['questionCode' => '1_1_0', 'content' => '新しい答案']]): array
+    {
+        return [
+            'year' => $this->testExamYear,
+            'season' => $this->testExamSeason,
+            'section' => $this->testExamSection,
+            'answers' => $answers,
+        ];
+    }
+
+    private function mockEvaluations(array $evaluations): void
+    {
+        $this->mock(AiClientService::class)->expects('generateStructuredOutput')
+            ->andReturn(json_encode(['evaluations' => $evaluations], JSON_THROW_ON_ERROR));
+    }
+
+    public static function invalidAnswers(): array
+    {
+        return [
+            '年度が範囲外' => [['year' => 2009], 'year'],
+            '季節が不正' => [['season' => 'natsu'], 'season'],
+            '問題番号が範囲外' => [['section' => 6], 'section'],
+            '答案が空' => [['answers' => []], 'answers'],
+            '解答が301文字' => [['answers' => [
+                ['questionCode' => '1_1_0', 'content' => str_repeat('あ', 301)],
+            ]], 'answers.0.user_text'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('invalidAnswers')]
+    public function 不正な答案は添削前に拒否する(array $invalid, string $field): void
+    {
+        $this->mock(AiClientService::class)->shouldNotReceive('generateStructuredOutput');
+
+        $this->actingAs($this->normalUser)
+            ->postJson('/api/answer', $invalid + $this->answerPayload())
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors($field);
+
+        $this->assertDatabaseCount('submitted_exams', 0);
+    }
+
+    #[Test]
+    public function 再提出では設問コードごとに添削を更新し提出履歴を重複させない(): void
+    {
+        $this->normalUser->submittedExams()->create(['exam_code' => $this->testExamCode]);
+        $this->mockEvaluations([
+            ['questionCode' => '1_2_2', 'rating' => '△', 'comment' => '選択肢を確認'],
+            ['questionCode' => '1_1_0', 'rating' => '◯', 'comment' => '記述は正解'],
+        ]);
+        $text = str_repeat('あ', 300);
+        $payload = $this->answerPayload([
+            ['questionCode' => '1_1_0', 'content' => $text],
+            ['questionCode' => '1_2_2', 'content' => ['1', '3']],
+        ]);
+
+        $this->actingAs($this->normalUser)->postJson('/api/answer', $payload)->assertCreated();
+
+        $target = ['user_id' => $this->normalUser->id, 'exam_code' => $this->testExamCode];
+        $this->assertDatabaseCount('submitted_exams', 1);
+        $this->assertDatabaseHas('submitted_exams', $target);
+        $this->assertDatabaseCount('user_answers', 3);
+        $this->assertDatabaseHas('user_answers', $target + [
+            'question_code' => '1_1_0', 'user_text' => $text, 'ai_rating' => '◯', 'ai_text' => '記述は正解',
+        ]);
+        $this->assertDatabaseHas('user_answers', $target + [
+            'question_code' => '1_2_2', 'user_text' => '1,3', 'ai_rating' => '△', 'ai_text' => '選択肢を確認',
+        ]);
+    }
+
+    #[Test]
+    public function 試験本文が存在しない場合は添削せず404を返す(): void
+    {
+        $this->mock(AiClientService::class)->shouldNotReceive('generateStructuredOutput');
+
+        $this->actingAs($this->normalUser)
+            ->postJson('/api/answer', ['year' => 2098] + $this->answerPayload())
+            ->assertNotFound();
+
+        $this->assertDatabaseCount('submitted_exams', 0);
+    }
+
+    #[Test]
+    public function 設問と模範解答の件数が異なる場合は添削しない(): void
+    {
+        ModelAnswer::where('exam_code', $this->testExamCode)
+            ->where('question_code', '1_2_2')->delete();
+        $this->mock(AiClientService::class)->shouldNotReceive('generateStructuredOutput');
+
+        $this->actingAs($this->normalUser)->postJson('/api/answer', $this->answerPayload())
+            ->assertStatus(500)
+            ->assertJsonPath('message', '試験データの取得に失敗しました。しばらく経ってから再度お試しください。');
+
+        $this->assertDatabaseCount('submitted_exams', 0);
+    }
+
+    public static function invalidAiResponses(): array
+    {
+        return [
+            '不正なJSON' => ['{"evaluations":'],
+            '評価一覧なし' => ['{}'],
+            '評価一覧が配列ではない' => ['{"evaluations":"invalid"}'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('invalidAiResponses')]
+    public function 添削結果の形式が不正な場合は502を返し保存済みの答案を維持する(string $response): void
+    {
+        $this->mock(AiClientService::class)->expects('generateStructuredOutput')->andReturn($response);
+        $before = $this->normalUser->userAnswers()->orderBy('question_code')->get()->toArray();
+
+        $this->actingAs($this->normalUser)->postJson('/api/answer', $this->answerPayload())
+            ->assertStatus(502);
+
+        $this->assertSame($before, $this->normalUser->userAnswers()->orderBy('question_code')->get()->toArray());
+        $this->assertDatabaseCount('submitted_exams', 0);
+        $this->getJson("/api/answer-processing-status/{$this->testExamCode}")
+            ->assertOk()->assertJsonPath('status', 'idle');
+    }
+
+    #[Test]
+    public function 不正な評価記号や空コメントを補正し設問コードのない評価を無視する(): void
+    {
+        $this->mockEvaluations([
+            ['questionCode' => '1_1_0', 'rating' => 'A', 'comment' => '評価記号が不正'],
+            ['questionCode' => '1_2_1', 'rating' => '◯', 'comment' => '  '],
+            ['rating' => '◯', 'comment' => '設問コードなし'],
+        ]);
+        $payload = $this->answerPayload([
+            ['questionCode' => '1_1_0', 'content' => '答案1'],
+            ['questionCode' => '1_2_1', 'content' => '答案2'],
+            ['questionCode' => '1_2_2', 'content' => ['3']],
+        ]);
+
+        $this->actingAs($this->normalUser)->postJson('/api/answer', $payload)->assertCreated();
+
+        foreach (['1_1_0' => '評価記号が不正', '1_2_1' => null, '1_2_2' => null] as $code => $comment) {
+            $this->assertDatabaseHas('user_answers', [
+                'user_id' => $this->normalUser->id,
+                'exam_code' => $this->testExamCode,
+                'question_code' => $code,
+                'ai_rating' => '-',
+                'ai_text' => $comment,
+            ]);
+        }
+    }
+
+    #[Test]
+    public function 一日20回の添削上限に達した場合はaiを呼び出さない(): void
+    {
+        RateLimiter::increment(md5('ai-answer'."ai-answer:daily:{$this->normalUser->id}"), 86400, 20);
+        $this->mock(AiClientService::class)->shouldNotReceive('generateStructuredOutput');
+
+        $this->actingAs($this->normalUser)->postJson('/api/answer', $this->answerPayload())
+            ->assertTooManyRequests();
+        $this->assertDatabaseCount('submitted_exams', 0);
     }
 }
