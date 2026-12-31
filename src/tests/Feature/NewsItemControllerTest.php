@@ -24,7 +24,7 @@ class NewsItemControllerTest extends FeatureTestCase
             [
                 'title' => 'おしらせ1',
                 'content' => null,
-                'published_at' => now(),
+                'published_at' => now()->subDay(),
             ],
             [
                 'title' => 'news_item2',
@@ -40,7 +40,7 @@ class NewsItemControllerTest extends FeatureTestCase
         $response = $this->getJson('/api/news');
 
         $response->assertStatus(200);
-        $this->assertCount(2, $response->json());
+        $this->assertSame(['news_item2', 'おしらせ1'], array_column($response->json(), 'title'));
     }
 
     #[Test]
@@ -139,5 +139,25 @@ class NewsItemControllerTest extends FeatureTestCase
         $response = $this->actingAs($this->normalUser)->deleteJson("/api/admin/news/{$target->id}");
         $response->assertStatus(403);
         $this->assertDatabaseCount('news_items', $beforeCount);
+    }
+
+    #[Test]
+    public function タイトルが長すぎる場合や公開日時が不正な場合は登録できない(): void
+    {
+        $this->actingAs($this->adminUser)->postJson('/api/admin/news', [
+            'title' => str_repeat('あ', 256), 'published_at' => 'invalid',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['title', 'published_at']);
+        $this->assertDatabaseCount('news_items', 2);
+    }
+
+    #[Test]
+    public function 存在しないお知らせの更新と削除は404を返し新規登録もしない(): void
+    {
+        $missingId = NewsItem::max('id') + 1;
+        $this->actingAs($this->adminUser)->postJson('/api/admin/news', [
+            'id' => $missingId, 'title' => '更新', 'published_at' => now(),
+        ])->assertNotFound();
+        $this->deleteJson("/api/admin/news/{$missingId}")->assertNotFound();
+        $this->assertDatabaseCount('news_items', 2);
     }
 }
