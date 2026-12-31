@@ -13,14 +13,13 @@ import {
     RadioGroup,
 } from "@chakra-ui/react";
 import { FC, memo, Fragment } from "react";
-import { useForm } from "react-hook-form";
+import { useChakraToast } from "../../utils/toastUtils";
 import { useAtom } from "jotai";
 
-import { useAnswer } from "../../hooks/useAnswer";
+import { deleteSubmittedAnswer } from "../../hooks/useAnswer";
 import { DisplayAIResponse } from "./DisplayAIResponse";
 import { loadingAtom } from "../../states/loadingAtom";
 import { DisplayAskToAICard } from "../molecules/DisplayAskToAICard";
-import { Answer } from "../../types/form";
 import { Correction } from "./QuestionAndAnswerInput";
 import { FetchedQuestion, Option } from "../../types/exam";
 import { DisplayPurposeAndReviewComment } from "../molecules/DisplayPurposeAndReviewComment";
@@ -49,21 +48,15 @@ export const DisplayCorrections: FC<Props> = memo((props) => {
         reviewComment,
     } = props;
     const [isLoading, setIsLoading] = useAtom(loadingAtom);
-    const STORAGE_KEY = `formData-${year}-${season}-${section}`;
-
-    const {
-        formState: { errors },
-        reset,
-    } = useForm<Answer[]>();
-
-    const { deleteSubmittedAnswer } = useAnswer();
+    const { showServerErrorToast } = useChakraToast();
 
     const onReset = async () => {
-        await deleteSubmittedAnswer(year, season, section);
-        refetchCollections();
-        reset();
-        // sessionStorageをクリア
-        sessionStorage.removeItem(STORAGE_KEY);
+        try {
+            await deleteSubmittedAnswer(year, season, section);
+            refetchCollections();
+        } catch {
+            showServerErrorToast("答案の削除に失敗しました");
+        }
     };
 
     if (isLoading) {

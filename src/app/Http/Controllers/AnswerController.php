@@ -14,8 +14,10 @@ use App\Services\AiExecutionLockService;
 use App\Services\AnswerBuildService;
 use App\Services\ExamDataService;
 use App\Services\PromptService;
+use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -38,14 +40,21 @@ class AnswerController extends Controller
 
         try {
             $validated = $request->validated();
+            $requestId = $validated['requestId'] ?? null;
             $examCode = $validated['year'].'_'.$validated['season'].'_'.$validated['section'];
             $processingKey = $this->aiExecutionLockService->keyForAnswer($userId, $examCode);
 
-            return $this->aiExecutionLockService->run($processingKey, function () use (
+            return $this->aiExecutionLockService->run($processingKey, function (Closure $prepareToSave) use (
+                $requestId,
                 $examCode,
                 $validated,
                 $userId
             ) {
+
+                // ロック解放後に同じ送信が再到着しても、添削を繰り返さない。
+                if ($requestId !== null && $this->savedAnswerExists($userId, $examCode, $requestId)) {
+                    return response()->json(['message' => 'Answer submitted successfully'], 201);
+                }
 
                 $examSentence = $this->examDataService->fetchExamSentences($examCode);
                 $examQuestions = $this->examDataService->fetchExamQuestionsForAi($examCode);
@@ -92,10 +101,11 @@ class AnswerController extends Controller
                 $evaluations = $arguments['evaluations'];
 
                 $aiResponseMap = $this->buildAiResponseMap($evaluations);
-                $rows = $this->buildUpsertRows($userAnswers, $aiResponseMap, $examCode, $userId);
+                $rows = $this->buildUpsertRows($userAnswers, $aiResponseMap, $examCode, $userId, $requestId);
 
+                $prepareToSave();
                 DB::transaction(function () use ($rows, $userId, $examCode) {
-                    UserAnswer::upsert($rows, ['user_id', 'exam_code', 'question_code'], ['user_text', 'ai_rating', 'ai_text', 'updated_at']);
+                    UserAnswer::upsert($rows, ['user_id', 'exam_code', 'question_code'], ['user_text', 'ai_rating', 'ai_text', 'updated_at', 'request_id']);
 
                     SubmittedExam::updateOrCreate(
                         [
@@ -148,14 +158,28 @@ class AnswerController extends Controller
         }
     }
 
-    public function fetchAnswerProcessingStatus(string $examCode): JsonResponse
+    private function savedAnswerExists(int $userId, string $examCode, string $requestId): bool
+    {
+        return UserAnswer::where('user_id', $userId)
+            ->where('exam_code', $examCode)
+            ->where('request_id', $requestId)
+            ->exists();
+    }
+
+    public function fetchAnswerProcessingStatus(Request $request, string $examCode): JsonResponse
     {
         $userId = $this->currentUserId();
 
         $processingKey = $this->aiExecutionLockService->keyForAnswer($userId, $examCode);
         $isProcessing = $this->aiExecutionLockService->isProcessing($processingKey);
 
-        return response()->json(['status' => $isProcessing ? 'processing' : 'idle'], 200);
+        $status = ['status' => $isProcessing ? 'processing' : 'idle'];
+        $requestId = $request->validate(['requestId' => 'sometimes|uuid'])['requestId'] ?? null;
+        if (! $isProcessing && $requestId !== null) {
+            $status['saved'] = $this->savedAnswerExists($userId, $examCode, $requestId);
+        }
+
+        return response()->json($status)->header('Cache-Control', 'no-store');
     }
 
     private function formatUserAnswers(array $answers): array
@@ -222,7 +246,8 @@ class AnswerController extends Controller
         array $userAnswers,
         array $aiResponseMap,
         string $examCode,
-        int $userId
+        int $userId,
+        ?string $requestId
     ): array {
         $now = now();
         $rows = [];
@@ -243,6 +268,7 @@ class AnswerController extends Controller
             }
 
             $rows[] = [
+                'request_id' => $requestId,
                 'user_id' => $userId,
                 'exam_code' => $examCode,
                 'question_code' => $answer['questionCode'],

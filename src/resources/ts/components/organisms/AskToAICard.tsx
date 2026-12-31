@@ -8,12 +8,10 @@ import {
     Spinner,
     Center,
 } from "@chakra-ui/react";
-import { FC, memo, useState, useEffect, useCallback } from "react";
-import { useForm } from "react-hook-form";
-import { LuSend } from "react-icons/lu";
+import { FC, memo } from "react";
 import { RiCloseLargeFill } from "react-icons/ri";
-import { useQuestion } from "../../hooks/useQuestion";
-import { Dialogue } from "../../types/form";
+import { useQuestion, deleteDialogues } from "../../hooks/useQuestion";
+import { useChakraToast } from "../../utils/toastUtils";
 import { DialogueBox } from "../atoms/DialogueBox";
 import { ChatLoadingSpinner } from "../molecules/ChatLoadingSpinner";
 
@@ -23,142 +21,23 @@ type Props = {
     onClose: () => void;
 };
 
-type Input = {
-    message: string;
-};
+export const AskToAICard: FC<Props> = memo(
+    ({ questionCode, examCode, onClose }) => {
+        const chat = useQuestion(examCode, questionCode);
+        const message = chat.draft?.input ?? "";
+        const { showServerErrorToast } = useChakraToast();
 
-export const AskToAICard: FC<Props> = memo((props) => {
-    const { questionCode, examCode, onClose } = props;
-    const [isAwaitingChatResponse, setIsAwaitingChatResponse] = useState(false);
-
-    const [isLoading, setIsLoading] = useState(false);
-    const {
-        sendChat,
-        fetchDialogues,
-        deleteDialogues,
-        checkChatProcessingStatus,
-    } = useQuestion();
-    const [dialogues, setDialogues] = useState<Dialogue[]>([]);
-    const { register, handleSubmit, reset } = useForm<Input>();
-
-    const onClickDeleteDialogues = async () => {
-        try {
-            await deleteDialogues(examCode, questionCode);
-            setDialogues([]);
-        } catch (error) {
-            console.error(error);
-        }
-    };
-
-    const onSubmit = async (data: Input) => {
-        setIsAwaitingChatResponse(true);
-        try {
-            setDialogues((prevDialogues) => [
-                ...prevDialogues,
-                { role: "user", content: data.message },
-            ]);
-
-            reset(); //入力フォームを先にリセット
-
-            const response = await sendChat(
-                examCode,
-                questionCode,
-                data.message,
-            );
-
-            if (!response) {
-                return;
-            }
-
-            setDialogues((prevDialogues) => [
-                ...prevDialogues,
-                {
-                    role: "assistant",
-                    content: response,
-                },
-            ]);
-        } catch (error) {
-            console.error(error);
-        } finally {
-            setIsAwaitingChatResponse(false);
-        }
-    };
-
-    useEffect(() => {
-        setIsLoading(true);
-
-        fetchDialogues(examCode, questionCode)
-            .then((data) => {
-                if (data) {
-                    setDialogues(data);
-                }
-            })
-            .finally(() => {
-                setIsLoading(false);
-            });
-    }, [examCode, questionCode]);
-
-    const checkProcessingStatus = useCallback(async (): Promise<boolean> => {
-        try {
-            const status = await checkChatProcessingStatus(
-                examCode,
-                questionCode,
-            );
-
-            if (status === "processing") {
-                setIsAwaitingChatResponse(true);
-                return true;
-            }
-
-            setIsAwaitingChatResponse(false);
-            return false;
-        } catch (error) {
-            console.error(error);
-            setIsAwaitingChatResponse(false);
-            return false;
-        }
-    }, [checkChatProcessingStatus, examCode, questionCode]);
-
-    // 初回のprocessing状態の確認とポーリング
-    useEffect(() => {
-        let intervalId: number | null = null;
-        let cancelled = false;
-
-        const startPolling = async () => {
-            const isProcessing = await checkProcessingStatus();
-
-            if (cancelled || !isProcessing) {
-                return;
-            }
-
-            intervalId = window.setInterval(async () => {
-                const stillProcessing = await checkProcessingStatus();
-
-                if (!stillProcessing && intervalId) {
-                    window.clearInterval(intervalId);
-                    intervalId = null;
-                    fetchDialogues(examCode, questionCode).then((data) => {
-                        if (data) {
-                            setDialogues(data);
-                        }
-                    });
-                }
-            }, 5000);
-        };
-
-        void startPolling();
-
-        return () => {
-            cancelled = true;
-            if (intervalId) {
-                clearInterval(intervalId);
+        const onClickDeleteDialogues = async () => {
+            try {
+                await deleteDialogues(examCode, questionCode);
+                await chat.refresh();
+            } catch {
+                showServerErrorToast("質問履歴の削除に失敗しました");
             }
         };
-    }, [examCode, questionCode]);
 
-    return (
-        <Card px="10px" pb="10px" backgroundColor="yellow.50" mb="10px">
-            <Box>
+        return (
+            <Card px="10px" pb="10px" backgroundColor="yellow.50" mb="10px">
                 <Flex direction="column" gap="5px">
                     <Box ml="auto">
                         <IconButton
@@ -169,54 +48,73 @@ export const AskToAICard: FC<Props> = memo((props) => {
                             bg="transparent"
                         />
                     </Box>
-
-                    {/* 会話履歴を表示する */}
-                    {isLoading ? (
-                        <Center m="20px">
-                            <Spinner size="xl" />
-                        </Center>
+                    {chat.results.map((dialogue, index) => (
+                        <DialogueBox key={index} dialogue={dialogue} />
+                    ))}
+                    {chat.busy ? (
+                        <>
+                            {chat.phase === "sending" && (
+                                <DialogueBox
+                                    dialogue={{
+                                        role: "user",
+                                        content: message,
+                                    }}
+                                />
+                            )}
+                            <ChatLoadingSpinner />
+                        </>
                     ) : (
                         <>
-                            {dialogues.map((dialogue, index) => (
-                                <DialogueBox key={index} dialogue={dialogue} />
-                            ))}
-                            {isAwaitingChatResponse ? (
-                                <ChatLoadingSpinner />
-                            ) : (
-                                <>
-                                    <Textarea
-                                        {...register("message")}
-                                        placeholder="質問を入力してください"
-                                    />
-
-                                    <Flex>
-                                        {dialogues.length > 0 && (
-                                            <Button
-                                                onClick={onClickDeleteDialogues}
-                                                mr="10px"
-                                                borderRadius="full"
-                                            >
-                                                履歴を削除
-                                            </Button>
-                                        )}
-
-                                        <Button
-                                            backgroundColor="#60A5FA"
-                                            color="white"
-                                            onClick={handleSubmit(onSubmit)}
-                                            ml="auto"
-                                            borderRadius="100px"
-                                        >
-                                            {/* <LuSend size="1.5rem" /> */}
-                                            送信
-                                        </Button>
-                                    </Flex>
-                                </>
+                            {chat.phase === "checking" && (
+                                <Center m="10px">
+                                    <Spinner />
+                                </Center>
                             )}
+                            {chat.phase === "unknown" && (
+                                <Box role="alert">
+                                    送信状況を確認できません。
+                                    <Button onClick={chat.refresh} size="sm">
+                                        再確認
+                                    </Button>
+                                </Box>
+                            )}
+                            <Textarea
+                                value={message}
+                                onChange={(event) =>
+                                    chat.edit(event.target.value)
+                                }
+                                placeholder="質問を入力してください"
+                                maxLength={1000}
+                            />
+                            <Flex>
+                                {chat.results.length > 0 && (
+                                    <Button
+                                        onClick={onClickDeleteDialogues}
+                                        isDisabled={chat.phase !== "ready"}
+                                        mr="10px"
+                                        borderRadius="full"
+                                    >
+                                        履歴を削除
+                                    </Button>
+                                )}
+                                <Button
+                                    backgroundColor="#60A5FA"
+                                    color="white"
+                                    isDisabled={
+                                        chat.phase !== "ready" ||
+                                        !message.trim()
+                                    }
+                                    onClick={() => chat.submit(message)}
+                                    ml="auto"
+                                    borderRadius="100px"
+                                >
+                                    送信
+                                </Button>
+                            </Flex>
                         </>
                     )}
                 </Flex>
-            </Box>
-        </Card>
-    );
-});
+            </Card>
+        );
+    },
+);
