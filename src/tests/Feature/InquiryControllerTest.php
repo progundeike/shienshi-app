@@ -2,8 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendSlackNotification;
 use App\Models\Inquiry;
+use App\Notifications\SlackNotification;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\Support\FeatureTestCase;
 
@@ -12,10 +16,14 @@ class InquiryControllerTest extends FeatureTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Notification::fake(); // 通知をモックして実際の通知が送信されないようにする
-        $this->withoutExceptionHandling();
-
+        RateLimiter::clear(md5('inquiry'));
         $this->createTestInquiry();
+    }
+
+    protected function tearDown(): void
+    {
+        RateLimiter::clear(md5('inquiry'));
+        parent::tearDown();
     }
 
     private function createTestInquiry(): void
@@ -40,6 +48,7 @@ class InquiryControllerTest extends FeatureTestCase
     #[Test]
     public function ログインユーザーが問い合わせを送れる(): void
     {
+        Bus::fake([SendSlackNotification::class]);
         // normalUserのIDを取得
         $userId = $this->normalUser->id;
 
@@ -61,7 +70,8 @@ class InquiryControllerTest extends FeatureTestCase
             'email' => null,
             'message' => 'テスト用のお問い合わせ1です。',
         ]);
-        $response->assertJson(['message' => 'ok']);
+        $response->assertCreated()->assertJson(['message' => 'ok']);
+        Bus::assertDispatchedAfterResponseTimes(SendSlackNotification::class, 1);
     }
 
     #[Test]
@@ -85,7 +95,8 @@ class InquiryControllerTest extends FeatureTestCase
             'email' => 'test@email.com',
             'message' => 'テスト用のお問い合わせ1です。',
         ]);
-        $response->assertJson(['message' => 'ok']);
+        $response->assertCreated()->assertJson(['message' => 'ok']);
+        Notification::assertSentOnDemandTimes(SlackNotification::class, 1);
     }
 
     #[Test]
@@ -119,5 +130,56 @@ class InquiryControllerTest extends FeatureTestCase
         $response = $this->actingAs($this->normalUser)->deleteJson("/api/admin/inquiry/{$target->id}", ['Accept' => 'application/json']);
         $response->assertStatus(403);
         $this->assertDatabaseHas('inquiries', ['id' => $target->id]);
+    }
+
+    private function inquiryPayload(): array
+    {
+        return [
+            'name' => '利用者',
+            'email' => null,
+            'message' => '試験についての問い合わせ',
+            'opened_at' => time() - 10,
+            'company' => '',
+        ];
+    }
+
+    #[Test]
+    public function スパム判定時は通常と同じ応答を返し保存も通知もしない(): void
+    {
+        Bus::fake([SendSlackNotification::class]);
+        foreach ([['company' => '自動入力'], ['opened_at' => time() + 60]] as $input) {
+            $this->postJson('/api/inquiry', $input + $this->inquiryPayload())
+                ->assertCreated()->assertExactJson(['message' => 'ok']);
+        }
+
+        $this->assertDatabaseCount('inquiries', 2);
+        Bus::assertNotDispatchedAfterResponse(SendSlackNotification::class);
+    }
+
+    #[Test]
+    public function 必須項目やメール形式や本文の上限に違反すると保存も通知もしない(): void
+    {
+        Bus::fake([SendSlackNotification::class]);
+        $this->postJson('/api/inquiry', [
+            'email' => 'invalid', 'message' => str_repeat('あ', 5001),
+        ])->assertUnprocessable()->assertJsonValidationErrors(['name', 'email', 'message', 'opened_at']);
+
+        $this->assertDatabaseCount('inquiries', 2);
+        Bus::assertNotDispatchedAfterResponse(SendSlackNotification::class);
+    }
+
+    #[Test]
+    public function 短時間の問い合わせは10件まで受け付け11件目は保存も通知もしない(): void
+    {
+        Bus::fake([SendSlackNotification::class]);
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson('/api/inquiry', $this->inquiryPayload())->assertCreated();
+        }
+
+        $this->postJson('/api/inquiry', $this->inquiryPayload())
+            ->assertTooManyRequests()->assertHeader('Retry-After');
+
+        $this->assertDatabaseCount('inquiries', 12);
+        Bus::assertDispatchedAfterResponseTimes(SendSlackNotification::class, 10);
     }
 }
