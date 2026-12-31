@@ -55,6 +55,7 @@ class AnswerControllerTest extends FeatureTestCase
     public function 多重実行時は429を返す(): void
     {
         Log::spy();
+        $this->mock(AiClientService::class)->shouldNotReceive('generateStructuredOutput');
         /** @var User $user */
         $user = User::factory()->createOne();
         $this->actingAs($user);
@@ -67,14 +68,13 @@ class AnswerControllerTest extends FeatureTestCase
         }
         $lock = $store->lock($processingKey, 60);
         $this->assertTrue($lock->get());
-        Cache::store('redis')->put($processingKey, true, 60);
 
         $payLoad = [
             'year' => $this->testExamYear,
             'season' => $this->testExamSeason,
             'section' => $this->testExamSection,
             'answers' => [
-                ['questionCode' => '1_1_0', 'user_text' => 'test'],
+                ['questionCode' => '1_1_0', 'content' => 'test'],
             ],
         ];
 
@@ -100,7 +100,7 @@ class AnswerControllerTest extends FeatureTestCase
             'season' => $this->testExamSeason,
             'section' => $this->testExamSection,
             'answers' => [
-                ['questionCode' => '1_1_0', 'user_text' => 'test'],
+                ['questionCode' => '1_1_0', 'content' => 'test'],
             ],
         ];
 
@@ -231,6 +231,7 @@ class AnswerControllerTest extends FeatureTestCase
             ->assertStatus(429);
     }
 
+    #[Test]
     public function 無回答ではaiコメントを保存しない(): void
     {
         $this->actingAs($this->normalUser);
@@ -276,7 +277,7 @@ class AnswerControllerTest extends FeatureTestCase
             'user_id' => $this->normalUser->id,
             'exam_code' => $this->testExamCode,
             'question_code' => '1_1_0',
-            'user_text' => '',
+            'user_text' => null,
             'ai_rating' => '×',
             'ai_text' => null,
         ]);
