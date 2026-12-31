@@ -10,11 +10,29 @@ use Tests\Feature\Support\FeatureTestCase;
 
 class UserControllerTest extends FeatureTestCase
 {
-    protected User $adminUser;
+    private const TEST_IP = '192.0.2.16';
 
-    protected User $normalUser;
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withServerVariables(['REMOTE_ADDR' => self::TEST_IP]);
+        $this->clearAuthRateLimits();
+    }
 
-    protected string $xsrfToken = '';
+    protected function tearDown(): void
+    {
+        $this->clearAuthRateLimits();
+        parent::tearDown();
+    }
+
+    private function clearAuthRateLimits(): void
+    {
+        RateLimiter::clear('register:'.self::TEST_IP);
+        foreach ([$this->normalUser, $this->adminUser] as $user) {
+            RateLimiter::clear(md5('login'.$user->username.'|'.self::TEST_IP));
+            RateLimiter::clear('user:'.$user->id.'|'.self::TEST_IP);
+        }
+    }
 
     #[Test]
     public function 管理者がログインできる(): void
@@ -153,23 +171,15 @@ class UserControllerTest extends FeatureTestCase
     #[Test]
     public function 同じユーザー名とipでログインに5回失敗すると6回目は制限される(): void
     {
-        $ip = '192.0.2.16';
-        $this->withServerVariables(['REMOTE_ADDR' => $ip]);
         $username = $this->normalUser->username;
-        $key = md5('login'.$username.'|'.$ip);
-
-        try {
-            for ($i = 0; $i < 5; $i++) {
-                $this->postJson('/api/login', ['username' => $username, 'password' => 'wrongPassword'])
-                    ->assertUnprocessable()->assertJsonValidationErrors('username');
-            }
-            $this->postJson('/api/login', ['username' => $username, 'password' => 'normalPassword'])
-                ->assertTooManyRequests()->assertHeader('Retry-After');
-            $this->assertGuest('web');
-        } finally {
-            RateLimiter::clear($key);
-            RateLimiter::clear("user:{$this->normalUser->id}|{$ip}");
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/login', ['username' => $username, 'password' => 'wrongPassword'])
+                ->assertUnprocessable()->assertJsonValidationErrors('username');
         }
+
+        $this->postJson('/api/login', ['username' => $username, 'password' => 'normalPassword'])
+            ->assertTooManyRequests()->assertHeader('Retry-After');
+        $this->assertGuest('web');
     }
 
     #[Test]

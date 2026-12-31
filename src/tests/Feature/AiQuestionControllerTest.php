@@ -23,12 +23,10 @@ class AiQuestionControllerTest extends FeatureTestCase
 
     private function clearAiChatRateLimits(): void
     {
-        RateLimiter::clear(
-            md5('ai-chat'."ai-chat:10-minutes:{$this->normalUser->id}")
-        );
-        RateLimiter::clear(
-            md5('ai-chat'."ai-chat:daily:{$this->normalUser->id}")
-        );
+        foreach ([$this->normalUser, $this->adminUser] as $user) {
+            RateLimiter::clear(md5('ai-chat'."ai-chat:10-minutes:{$user->id}"));
+            RateLimiter::clear(md5('ai-chat'."ai-chat:daily:{$user->id}"));
+        }
     }
 
     #[Test]
