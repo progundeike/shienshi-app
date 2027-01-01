@@ -162,6 +162,7 @@ export const useAuth = () => {
             await axiosInstance.delete("/api/user", {
                 data: { password },
             });
+            clearAllExamDrafts();
             setUser(null);
             navigate("/");
             showSuccessToast("アカウントを削除しました。");

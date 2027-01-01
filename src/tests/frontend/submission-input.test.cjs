@@ -42,6 +42,8 @@ function hooks(axiosInstance) {
         '../utils/toastUtils': { useChakraToast: () => ({
             showWarningToast: text => warnings.push(text),
             showServerErrorToast: text => warnings.push(text),
+            showSuccessToast: () => {},
+            showPublicUserErrorToast: text => warnings.push(text),
         }) },
     };
     return { warnings, deps, ...load('hooks/useAnswer.ts', deps).useAnswer() };
@@ -180,6 +182,12 @@ test('解き直しは削除が成功した試験の答案と質問だけを消�
 function auth(status) {
     const { deps } = hooks({
         post: async () => { if (status !== 200) throw failure(status); },
+        delete: async () => {
+            if (status === 200) return { status };
+            const error = failure(status);
+            if (status === 403) error.response.data = { code: 'PUBLIC_USER_OPERATION_FORBIDDEN' };
+            throw error;
+        },
         get: async () => { throw failure(401); },
     });
     return load('hooks/useAuth.ts', {
@@ -208,6 +216,20 @@ test('明示的なログアウト時には全試験の答案と質問を消し�
         checkDrafts(exam, false);
         checkDrafts(otherExam, false);
     }
+});
+
+test('アカウント削除の成功時だけ全試験の答案と質問を消し、メモは残す', async () => {
+    saveTwoExams();
+    for (const status of [401, 403, 422, 503]) {
+        const deletion = auth(status).deleteUser('test');
+        if (status === 403) await deletion;
+        else await assert.rejects(deletion, failure(status));
+        checkDrafts(exam, true);
+        checkDrafts(otherExam, true);
+    }
+    await auth(200).deleteUser('test');
+    checkDrafts(exam, false);
+    checkDrafts(otherExam, false);
 });
 
 // 実際のQueryClientに対して、画面の送信・再取得・削除コールバックを動かす。
