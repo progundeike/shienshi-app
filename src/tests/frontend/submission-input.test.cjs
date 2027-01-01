@@ -291,3 +291,63 @@ test('提出後のGET失敗から再取得に成功した後、別タブで削�
     client.setQueryData(key, null);
     assert.equal(render().type, 'Input');
 });
+
+function findElement(node, type) {
+    if (node?.type === type) return node;
+    for (const child of require('react').Children.toArray(node?.props?.children)) {
+        const match = findElement(child, type);
+        if (match) return match;
+    }
+}
+
+// 送信中に閉じて開き直したとき、カードが破棄された場合は入力状態も作り直す。
+for (const success of [true, false]) {
+    test(`送信中にAI質問を閉じて開き直し、${success ? '成功した質問を消す' : '失敗した質問を保持する'}`, async () => {
+        let finish;
+        const { deps } = hooks({ post: () => new Promise(resolve => { finish = resolve; }) });
+        const parent = [];
+        let card = [];
+        let state, cursor;
+        const ui = {
+            react: {
+                memo: fn => fn, useCallback: fn => fn, useEffect: () => {},
+                useState(initial) {
+                    const values = state;
+                    const i = cursor++;
+                    if (!(i in values)) values[i] = typeof initial === 'function' ? initial() : initial;
+                    return [values[i], next => { values[i] = typeof next === 'function' ? next(values[i]) : next; }];
+                },
+            },
+            '@chakra-ui/react': Object.fromEntries(['Box', 'Button', 'Card', 'Flex', 'IconButton', 'Textarea'].map(k => [k, k])),
+        };
+        const { AskToAICard } = load('components/organisms/AskToAICard.tsx', {
+            ...ui, '../../utils/examDrafts': drafts,
+            '../../hooks/useQuestion': load('hooks/useQuestion.ts', deps),
+            '../atoms/DialogueBox': { DialogueBox: 'Dialogue' },
+            '../molecules/ChatLoadingSpinner': { ChatLoadingSpinner: 'Spinner' },
+        });
+        const { DisplayAskToAICard } = load('components/molecules/DisplayAskToAICard.tsx', {
+            ...ui, '../organisms/AskToAICard': { AskToAICard },
+        });
+        const render = () => {
+            state = parent; cursor = 0;
+            const tree = DisplayAskToAICard({ examCode: exam, questionCode: '1_1_0' });
+            const child = findElement(tree, AskToAICard);
+            if (!child) card = [];
+            state = card; cursor = 0;
+            return { open: findElement(tree, 'Button'), body: child && AskToAICard(child.props) };
+        };
+        render().open.props.onClick();
+        findElement(render().body, 'Textarea').props.onChange({ target: { value: '質問' } });
+        const sending = findElement(render().body, 'Button').props.onClick();
+        findElement(render().body, 'IconButton').props.onClick();
+        render().open.props.onClick();
+        render();
+        finish(success ? { status: 200, data: '回答' } : { status: 503 });
+        await sending;
+        const body = render().body;
+        assert.equal(findElement(body, 'Textarea').props.value, success ? '' : '質問');
+        assert.equal(drafts.readQuestion(exam, '1_1_0'), success ? '' : '質問');
+        assert.equal(!!findElement(body, 'Dialogue'), success);
+    });
+}

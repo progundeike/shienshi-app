@@ -19,11 +19,14 @@ import { ChatLoadingSpinner } from "../molecules/ChatLoadingSpinner";
 type Props = {
     examCode: string;
     questionCode: string;
+    isSending: boolean;
+    onSendingChange: (sending: boolean) => void;
     onClose: () => void;
 };
 
 export const AskToAICard: FC<Props> = memo((props) => {
-    const { questionCode, examCode, onClose } = props;
+    const { questionCode, examCode, isSending, onSendingChange, onClose } =
+        props;
     const [isAwaitingChatResponse, setIsAwaitingChatResponse] = useState(false);
 
     const [isLoading, setIsLoading] = useState(false);
@@ -37,7 +40,6 @@ export const AskToAICard: FC<Props> = memo((props) => {
     const [message, setMessage] = useState(() =>
         readQuestion(examCode, questionCode),
     );
-    const [isSending, setIsSending] = useState(false);
 
     const onClickDeleteDialogues = async () => {
         try {
@@ -50,7 +52,7 @@ export const AskToAICard: FC<Props> = memo((props) => {
 
     const onSubmit = async () => {
         if (!message.trim() || isSending) return;
-        setIsSending(true);
+        onSendingChange(true);
         try {
             const response = await sendChat(examCode, questionCode, message);
             if (!response) return;
@@ -62,7 +64,7 @@ export const AskToAICard: FC<Props> = memo((props) => {
             ]);
             setMessage("");
         } finally {
-            setIsSending(false);
+            onSendingChange(false);
         }
     };
 
