@@ -5,6 +5,7 @@ import { useAtom } from "jotai";
 import { axiosInstance } from "./axiosInstance";
 import { loadingAtom } from "../states/loadingAtom";
 import { userAtom } from "../states/userAtom";
+import { clearAllExamDrafts } from "../utils/examDrafts";
 import { useChakraToast } from "../utils/toastUtils";
 import type { RegisterFormInput } from "../types/form";
 import type { User } from "../types/user";
@@ -89,25 +90,19 @@ export const useAuth = () => {
                     meta: { silent401: true }, // 401エラーでイベントを発火させない
                 },
             );
-            setUser(null);
-            navigate("/", { replace: true });
         } catch (error: unknown) {
-            console.error(error);
-            if (axios.isAxiosError(error)) {
-                const status = error.response?.status;
-
-                // セッション切れはログアウト済みとみなす
-                if (status === 401 || status === 419) {
-                    setUser(null);
-                    navigate("/", { replace: true });
-                    return;
-                }
+            const status = axios.isAxiosError(error)
+                ? error.response?.status
+                : undefined;
+            // 明示的なログアウト時はセッション切れもログアウト済みとみなす。
+            if (status !== 401 && status !== 419) {
+                showServerErrorToast("ログアウトに失敗しました");
+                throw error;
             }
-
-            //  予期しないエラー
-            showServerErrorToast("ログアウトに失敗しました");
-            throw error;
         }
+        clearAllExamDrafts();
+        setUser(null);
+        navigate("/", { replace: true });
     };
 
     // グローバルのisLoadingを使うと、バリデーションエラーが表示できない
@@ -167,6 +162,7 @@ export const useAuth = () => {
             await axiosInstance.delete("/api/user", {
                 data: { password },
             });
+            clearAllExamDrafts();
             setUser(null);
             navigate("/");
             showSuccessToast("アカウントを削除しました。");

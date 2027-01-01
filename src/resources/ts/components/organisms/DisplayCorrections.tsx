@@ -13,14 +13,12 @@ import {
     RadioGroup,
 } from "@chakra-ui/react";
 import { FC, memo, Fragment } from "react";
-import { useForm } from "react-hook-form";
 import { useAtom } from "jotai";
 
 import { useAnswer } from "../../hooks/useAnswer";
 import { DisplayAIResponse } from "./DisplayAIResponse";
 import { loadingAtom } from "../../states/loadingAtom";
 import { DisplayAskToAICard } from "../molecules/DisplayAskToAICard";
-import { Answer } from "../../types/form";
 import { Correction } from "./QuestionAndAnswerInput";
 import { FetchedQuestion, Option } from "../../types/exam";
 import { DisplayPurposeAndReviewComment } from "../molecules/DisplayPurposeAndReviewComment";
@@ -31,7 +29,7 @@ type Props = {
     section: number;
     questions: FetchedQuestion[];
     corrections: Correction[];
-    refetchCollections: () => void;
+    onDeleted: () => void;
     purpose: string | null;
     reviewComment: string | null;
 };
@@ -44,26 +42,17 @@ export const DisplayCorrections: FC<Props> = memo((props) => {
         section,
         questions,
         corrections,
-        refetchCollections,
+        onDeleted,
         purpose,
         reviewComment,
     } = props;
     const [isLoading, setIsLoading] = useAtom(loadingAtom);
-    const STORAGE_KEY = `formData-${year}-${season}-${section}`;
-
-    const {
-        formState: { errors },
-        reset,
-    } = useForm<Answer[]>();
-
     const { deleteSubmittedAnswer } = useAnswer();
 
     const onReset = async () => {
-        await deleteSubmittedAnswer(year, season, section);
-        refetchCollections();
-        reset();
-        // sessionStorageをクリア
-        sessionStorage.removeItem(STORAGE_KEY);
+        if (await deleteSubmittedAnswer(year, season, section)) {
+            onDeleted();
+        }
     };
 
     if (isLoading) {
