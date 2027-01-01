@@ -65,6 +65,11 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
         enabled: Boolean(user),
     });
 
+    // 提出直後、結果を一度も取得できていない間だけ再提出を防ぐ。
+    useEffect(() => {
+        if (corrections) setSubmitted(false);
+    }, [corrections]);
+
     const {
         data: purposeAndReviewComment,
         isLoading: purposeAndReviewCommentLoading,
@@ -170,8 +175,12 @@ export const AnswerAndCorrectionForm: FC<Props> = memo((props) => {
                 section={section}
                 questions={questions}
                 corrections={corrections}
-                onDeleted={() => {
-                    setSubmitted(false);
+                onDeleted={async () => {
+                    // 削除前に開始した取得が遅れて完了しても、結果を戻さない。
+                    await queryClient.cancelQueries({
+                        queryKey: correctionKey,
+                        exact: true,
+                    });
                     queryClient.setQueryData(correctionKey, null);
                 }}
                 purpose={purposeAndReviewComment?.purpose ?? null}

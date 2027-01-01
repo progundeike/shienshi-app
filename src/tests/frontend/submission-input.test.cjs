@@ -209,3 +209,85 @@ test('明示的なログアウト時には全試験の答案と質問を消し�
         checkDrafts(otherExam, false);
     }
 });
+
+// 実際のQueryClientに対して、画面の送信・再取得・削除コールバックを動かす。
+function answerForm(fetchCorrection) {
+    const { QueryClient } = require('@tanstack/react-query');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const state = [];
+    let cursor, effects, key;
+    const { AnswerAndCorrectionForm } = load('components/organisms/AnswerAndCorrectionForm.tsx', {
+        react: {
+            memo: fn => fn, useCallback: fn => fn, useRef: current => ({ current }),
+            useState(initial) {
+                const i = cursor++;
+                return [state[i] ?? initial, value => { state[i] = value; }];
+            },
+            useEffect: fn => effects.push(fn),
+        },
+        '@tanstack/react-query': {
+            useQueryClient: () => client,
+            useQuery({ queryKey, queryFn }) {
+                if (queryKey[0] !== 'corrections') return { data: [] };
+                key = queryKey;
+                return {
+                    data: client.getQueryData(key),
+                    isError: client.getQueryState(key)?.status === 'error',
+                    refetch: () => client.fetchQuery({ queryKey, queryFn }).catch(() => {}),
+                };
+            },
+        },
+        jotai: { useAtomValue: () => ({ username: 'test' }) },
+        '../../states/userAtom': {},
+        '../../hooks/useExam': { useExam: () => ({}) },
+        '../../hooks/useAnswer': { useAnswer: () => ({
+            submitAnswer: async () => true, checkAnswerProcessingStatus: async () => 'idle', fetchCorrection,
+        }) },
+        '@chakra-ui/react': { Box: 'Box', Button: 'Button' },
+        '../pages/LoadingPage': { LoadingPage: 'Loading' },
+        './DisplayCorrections': { DisplayCorrections: 'Result' },
+        './QuestionAndAnswerInput': { QuestionAndAnswerInput: 'Input' },
+        '../molecules/CorrectionLoadingSpinner': { CorrectionLoadingSpinner: 'Spinner' },
+    });
+    const render = () => {
+        cursor = 0;
+        effects = [];
+        const tree = AnswerAndCorrectionForm({ year: 2023, season: 'aki', section: 1 });
+        effects.forEach(fn => fn());
+        return tree.type === require('react').Fragment ? tree.props.children[1] : tree;
+    };
+    render();
+    return { client, key, render };
+}
+
+test('解き直し後に削除前のGETが完了しても古い添削結果を再表示しない', async () => {
+    const { client, key, render } = answerForm();
+    const old = [{ questionNumber: 1 }];
+    client.setQueryData(key, old);
+    let finish;
+    const pending = client.fetchQuery({
+        queryKey: key, queryFn: () => new Promise(resolve => { finish = resolve; }),
+    }).catch(error => assert.ok(require('@tanstack/react-query').isCancelledError(error)));
+    await render().props.onDeleted();
+    assert.equal(render().type, 'Input');
+    finish(old);
+    await pending;
+    assert.equal(render().type, 'Input');
+});
+
+test('提出後のGET失敗から再取得に成功した後、別タブで削除されたら入力画面に戻る', async () => {
+    let failed = true;
+    const { client, key, render } = answerForm(async () => {
+        if (failed) throw failure(503);
+        return [{ questionNumber: 1 }];
+    });
+    await render().props.onSubmitAnswer(answers);
+    const alert = render();
+    assert.equal(alert.props.role, 'alert');
+    failed = false;
+    alert.props.children.find(child => child.type === 'Button').props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(render().type, 'Result');
+    client.setQueryData(key, null);
+    assert.equal(render().type, 'Input');
+});
